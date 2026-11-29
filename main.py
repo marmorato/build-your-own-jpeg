@@ -128,7 +128,7 @@ def exercise_9():
     step = int(input("Enter quantization step: "))
 
     bands = dwt.encode(image, step)
-    decoded = dwt.decode(bands, step)
+    decoded = dwt.decode(bands, step, image.shape)
     Image.fromarray(decoded).save("images/dwt_reconstructed.png")
 
     mse, psnr = psnr_value(image, decoded)
@@ -149,17 +149,24 @@ exercises = {
     "f": ("FFmpeg PSNR comparison", ffmpeg_test),
 }
 
-while True:
-    print("\nSeminar 1 ")
-    for key, (name, _) in exercises.items():
-        print(f"{key}) {name}")
-    print("0) Exit")
+def menu():
+    while True:
+        print("\nSeminar 1 ")
+        for key, (name, _) in exercises.items():
+            print(f"{key}) {name}")
+        print("0) Exit")
 
-    ex = input("exercise: ").strip()
+        ex = input("exercise: ").strip()
 
-    if ex == "0":
-        break
-    elif ex in exercises:
-        exercises[ex][1]()
-    else:
-        print("2-9 please")
+        if ex == "0":
+            break
+        elif ex in exercises:
+            exercises[ex][1]()
+        else:
+            print("Choose one of: " + ", ".join(exercises) + " or 0")
+
+
+# Only start the menu when running "python main.py",
+# not when the file is imported (e.g. by pytest).
+if __name__ == "__main__":
+    menu()
