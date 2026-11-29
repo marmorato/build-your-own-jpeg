@@ -46,7 +46,6 @@ JPEG and JPEG2000 - Seminar 1
     We also created a grayscale version using FFmpeg with the highest compression (`-q:v 31`). The resulting image has a size of 38 KiB and a PSNR of 31.45 dB. The image is smaller, but some details and quality are lost due to compression.
 
 9) 
-
     We implemented a DWT encoder and decoder using the Haar wavelet and PyWavelets. The image is decomposed into four subbands: LL, LH, HL and HH.
 
     We also added quantization to the wavelet coefficients. We tested different quantization steps and obtained the following PSNR values:
