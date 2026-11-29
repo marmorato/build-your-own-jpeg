@@ -22,3 +22,7 @@ JPEG and JPEG2000 - Seminar 1
     High-frequency coefficients are particularly affected by this, as the JPEG quantization table assigns them larger values compared to low-frequency coefficients. As a result, high-frequency details are gradually lost as the quality diminishes.
     Our experiments showed that the number of zero coefficients rose from 1 at quality 100 to 15 at quality 50, 46 at quality 10, and 58 at quality 1. It demonstrates that by lowering the quality, more frequency information is discarded, which leads to a less precise reconstruction of the original block.
 
+7)
+    -In this task, we applied Run-Length Encoding (RLE) to compress a sequence of values by tallying up consecutive repetitions.
+    The rle() function transforms the input array into pairs that consist of each value and the count of its consecutive repetitions. The original sequence is reconstructed by the inverse_rle() method, which decodes these pairs.
+    A randomly generated array was used to test both methods. The fact that the decoded array matched the original one proves that RLE is a lossless encoding method.

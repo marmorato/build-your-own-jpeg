@@ -46,3 +46,13 @@ print("\nQuality:", quality)
 print("Encoded:", encoded)
 print("Decoded:", decoded)
 
+# Run Length Encoding
+array = np.random.randint(0, 10, 10).tolist()
+
+encoded = codec.rle(array)
+decoded = codec.inverse_rle(encoded)
+
+print("Original:", array)
+print("RLE:", encoded)
+print("Inverse RLE:", decoded)
+
