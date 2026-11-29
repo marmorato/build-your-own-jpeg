@@ -16,3 +16,9 @@ JPEG and JPEG2000 - Seminar 1
 
 5) 
     - This order is because DCT accumulates high frequencies in the bottom right of the matrix, and usually in the high frequencies is where there are more zeros, so when we read the matrix this way we end up accumulating most of the zeros together to the end of the lecture, making it easier for RLE which goes next.
+
+6)
+    -As the quality factor drops, the quantization values increase. This means that the DCT coefficients are divided by larger values, leading to more coefficients being rounded to zero.
+    High-frequency coefficients are particularly affected by this, as the JPEG quantization table assigns them larger values compared to low-frequency coefficients. As a result, high-frequency details are gradually lost as the quality diminishes.
+    Our experiments showed that the number of zero coefficients rose from 1 at quality 100 to 15 at quality 50, 46 at quality 10, and 58 at quality 1. It demonstrates that by lowering the quality, more frequency information is discarded, which leads to a less precise reconstruction of the original block.
+

@@ -1,5 +1,8 @@
-from first_seminar import ColorTranslator
-
+from first_seminar import ColorTranslator 
+from first_seminar import EncoderDecoder
+from first_seminar import MiniJPEG
+import numpy as np
+from PIL import Image
 #SEMINAR 1 COMPROBATION
 
 r = int(input("Enter value r "))
@@ -30,3 +33,16 @@ print(f"Zigzag: {zigzag_result}")
 
 inverse_zigzag_result = translator.inverse_zigzag(zigzag_result)
 print(f"Inverse Zigzag: {inverse_zigzag_result}")
+
+# DCT and Quantization
+codec = EncoderDecoder()
+
+block = np.random.randint(0, 256, (8, 8))
+quality = int(input("Enter quality (1-100): "))
+encoded = codec.encode(block, quality)
+decoded = codec.decode(encoded, quality)
+
+print("\nQuality:", quality)
+print("Encoded:", encoded)
+print("Decoded:", decoded)
+
