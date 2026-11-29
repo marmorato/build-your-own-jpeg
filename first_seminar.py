@@ -208,3 +208,52 @@ class EncoderDecoder:
 
         return result
     
+class MiniJPEG:
+    def __init__(self):
+        self.translator = ColorTranslator()
+        self.codec = EncoderDecoder()
+
+    def load_image(self, image_path):
+        image = Image.open(image_path).convert("RGBA")
+
+        background = Image.new("RGBA", image.size, (255, 255, 255, 255))
+        image = Image.alpha_composite(background, image)
+
+        image = image.convert("L")
+
+        return np.array(image)
+
+    def encode_image(self, image, quality):
+        height, width = image.shape
+        encoded_blocks = []
+
+        for i in range(0, height, 8):
+            for j in range(0, width, 8):
+                block = image[i:i+8, j:j+8]
+
+                if block.shape == (8, 8):
+                    coefficients = self.codec.encode(block, quality)
+                    values = self.translator.zigzag(coefficients)
+                    encoded = self.codec.rle(values)
+
+                    encoded_blocks.append(encoded)
+
+        return encoded_blocks
+
+    def decode_image(self, encoded_blocks, image_shape, quality):
+        height, width = image_shape
+        image = np.zeros((height, width), dtype=np.uint8)
+
+        block_index = 0
+
+        for i in range(0, height, 8):
+            for j in range(0, width, 8):
+                if i + 8 <= height and j + 8 <= width:
+                    values = self.codec.inverse_rle(encoded_blocks[block_index])
+                    coefficients = self.translator.inverse_zigzag(values)
+                    block = self.codec.decode(coefficients, quality)
+
+                    image[i:i+8, j:j+8] = block
+                    block_index += 1
+
+        return image

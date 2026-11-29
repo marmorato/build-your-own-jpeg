@@ -56,3 +56,55 @@ print("Original:", array)
 print("RLE:", encoded)
 print("Inverse RLE:", decoded)
 
+# Exercise 8 - Mini JPEG
+
+jpeg = MiniJPEG()
+
+image = jpeg.load_image("images/original.png")
+
+quality = int(input("Enter quality: "))
+
+encoded = jpeg.encode_image(image, quality)
+
+decoded = jpeg.decode_image(encoded, image.shape, quality)
+
+Image.fromarray(decoded).save("images/reconstructed.png")
+
+#PSNR
+mse = np.mean((image.astype(float) - decoded.astype(float)) ** 2)
+
+if mse == 0:
+    psnr = float("inf")
+else:
+    psnr = 10 * np.log10(255 ** 2 / mse)
+
+#compressed size
+compressed_size = 0
+
+for block in encoded:
+    compressed_size += len(block)
+
+print("\nQuality:", quality)
+print("Compressed size:", compressed_size)
+print("PSNR:", psnr)
+
+# FFmpeg PSNR comparison
+
+original = np.array(Image.open("images/original.png").convert("L"))
+
+files = [
+    "images/ffmpegN2_gray.jpg",
+    "images/ffmpegN10_gray.jpg",
+    "images/ffmpegN31_gray.jpg"
+]
+
+for file in files:
+    compressed = np.array(Image.open(file).convert("L"))
+
+    mse = np.mean((original.astype(float) - compressed.astype(float)) ** 2)
+
+    psnr = 10 * np.log10(255 ** 2 / mse)
+
+    print("\nFile:", file)
+    print("MSE:", mse)
+    print("PSNR:", psnr)

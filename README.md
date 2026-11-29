@@ -26,3 +26,21 @@ JPEG and JPEG2000 - Seminar 1
     -In this task, we applied Run-Length Encoding (RLE) to compress a sequence of values by tallying up consecutive repetitions.
     The rle() function transforms the input array into pairs that consist of each value and the count of its consecutive repetitions. The original sequence is reconstructed by the inverse_rle() method, which decodes these pairs.
     A randomly generated array was used to test both methods. The fact that the decoded array matched the original one proves that RLE is a lossless encoding method.
+
+8)
+    - From the above tasks we built a Mini-JPEG encoder-decoder based on 8x8 blocks, DCT, quantization, zigzag and RLE scanning.
+
+    We used Mini-JPEG for the following quality levels:
+
+    - Quality 25: 86,153 RLE symbols, PSNR of 34.68.
+    - Quality 50: 107,690 RLE symbols, PSNR of 37.31 dB.
+    - Quality 100: 245,963 RLE symbols, PSNR of 66.00 dB.
+
+    We also compared against FFmpeg:
+
+    - Quality 2: 121 KiB file size, PSNR of 50.50.
+    - Quality 10: 62 KiB file size, PSNR of 37.68.
+    - Quality 31: 38 KiB file size, PSNR of 31.45.
+
+    Clearly, we expected that the increase in image quality would lead to a larger file. However, since Mini-JPEG counts the RLE symbols rather than the file size, we are unable to directly compare with FFmpeg which used different compression techniques resulting in significantly smaller files.
+    We also created a grayscale version using FFmpeg with the highest compression (`-q:v 31`). The resulting image has a size of 38 KiB and a PSNR of 31.45 dB. The image is smaller, but some details and quality are lost due to compression.
