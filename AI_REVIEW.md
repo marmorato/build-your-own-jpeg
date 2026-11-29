@@ -15,13 +15,13 @@ pytest -v
 
 ## 1. Prompts used
 
-**Prompt 1** (original, in Spanish, with a screenshot of the exercise statement attached):
+**Prompt 1** (original, with a screenshot of the exercise statement attached):
 
-> ayudame a hacer el ejercicio 10 the el lab, que nos pide lo siguiente que te adjunto en la imagen, el repo es https://github.com/marmorato/build-your-own-jpeg.git
+Translated, the prompt meant: *"Review the code of this repository (a code review) and write `pytest` unit tests for every class and method. Run the tests and, for every failing test, tell us whether the bug is in our code or in your test."*
+
 
 The attached statement asked for: (a) a code review, (b) unit tests for each class and method, a table of suggestions accepted/rejected with the reason, and that the tests run with `pytest`.
 
-Translated, the prompt meant: *"Review the code of this repository (a code review) and write `pytest` unit tests for every class and method. Run the tests and, for every failing test, tell us whether the bug is in our code or in your test."*
 
 Workflow we followed:
 1. The AI wrote the tests **against our original code**, without changing it.
