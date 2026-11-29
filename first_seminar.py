@@ -1,10 +1,8 @@
-from unittest import result
 from PIL import Image
 import numpy as np
 from scipy.fft import dctn, idctn
-
-from pyparsing import col
-
+import pywt
+import matplotlib.pyplot as plt
 
 class ColorTranslator:
     def rgb_to_yuv(self, r, g, b):
@@ -257,3 +255,26 @@ class MiniJPEG:
                     block_index += 1
 
         return image
+
+class DWT:
+    # We got stuck in this task and asked AI for help to 
+    # implement the dwt and idwt functions (we use pywt with the haar wavelet)
+
+    def encode(self, image, step):
+        LL, (LH, HL, HH) = pywt.dwt2(image, 'haar')
+        # quantize: divide by the step and round
+        return [np.round(band / step) for band in (LL, LH, HL, HH)]
+
+    def decode(self, bands, step):
+        # dequantize: multiply back by the step
+        LL, LH, HL, HH = [band * step for band in bands]
+        image = pywt.idwt2((LL, (LH, HL, HH)), 'haar')
+        return np.clip(np.round(image), 0, 255).astype(np.uint8)
+
+    def show_subbands(self, bands):
+        for i, (name, band) in enumerate(zip(["LL", "LH", "HL", "HH"], bands)):
+            plt.subplot(2, 2, i + 1)
+            plt.imshow(band, cmap='gray')
+            plt.title(name)
+            plt.axis("off")
+        plt.show()

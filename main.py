@@ -1,8 +1,11 @@
 from first_seminar import ColorTranslator
 from first_seminar import EncoderDecoder
 from first_seminar import MiniJPEG
+from first_seminar import DWT
+
 import numpy as np
 from PIL import Image
+
 #SEMINAR 1 COMPROBATION
 
 translator = ColorTranslator()
@@ -117,6 +120,22 @@ def ffmpeg_test():
         print("\nFile:", file)
         print("MSE:", mse)
         print("PSNR:", psnr)
+    
+# Exercise 9 - DWT
+def exercise_9():
+    dwt = DWT()
+    image = np.array(Image.open("images/original.png").convert("L"))
+    step = int(input("Enter quantization step: "))
+
+    bands = dwt.encode(image, step)
+    decoded = dwt.decode(bands, step)
+    Image.fromarray(decoded).save("images/dwt_reconstructed.png")
+
+    mse, psnr = psnr_value(image, decoded)
+    print("Quantization step:", step)
+    print("PSNR:", psnr)
+
+    dwt.show_subbands(bands)
 
 
 exercises = {
@@ -126,6 +145,7 @@ exercises = {
     "6": ("DCT and Quantization", exercise_6),
     "7": ("RLE", exercise_7),
     "8": ("Mini JPEG", exercise_8),
+    "9": ("DWT", exercise_9),
     "f": ("FFmpeg PSNR comparison", ffmpeg_test),
 }
 
@@ -142,4 +162,4 @@ while True:
     elif ex in exercises:
         exercises[ex][1]()
     else:
-        print("2-8 please")
+        print("2-9 please")
