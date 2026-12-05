@@ -1,12 +1,145 @@
-# ffmpeg.py - everything that runs the external ffmpeg program.
-# For now it calls the `ffmpeg` installed on the machine; this is the only
-# file to change when the API has to use the FFmpeg container instead.
+# ffmpeg.py - everything that runs FFmpeg. The API container has no FFmpeg:
+# each run is sent as a job to the FFmpeg container through the shared /data
+# volume, and this module waits for the result (see ffmpeg/watcher.py for
+# the other side and the folder protocol).
 
-import subprocess
+import io
+import json
+import os
+import shutil
+import time
+import uuid
+
+import numpy as np
+from PIL import Image
+
+from services import images
+from services.metrics import psnr_value
+
+POLL_SECONDS = 0.1
 
 
-def resize(input_path, output_path, factor):
-    scale_filter = f"scale=iw/{factor}:ih/{factor}"
-    # -y: overwrite the output, otherwise ffmpeg stops asking "Overwrite? [y/N]"
-    command = ["ffmpeg", "-y", "-i", input_path, "-vf", scale_filter, output_path]
-    subprocess.run(command, check=True)
+class FFmpegError(Exception):
+    """FFmpeg (or the job) failed."""
+
+
+class FFmpegTimeout(FFmpegError):
+    """No result arrived in time (is the FFmpeg container running?)."""
+
+
+def _data_dir():
+    return os.environ.get("DATA_DIR", "/data")
+
+
+def _default_timeout():
+    return float(os.environ.get("FFMPEG_TIMEOUT", "30"))
+
+
+def run_job(files, args, output, timeout=None, data_dir=None):
+    """Send one ffmpeg run to the FFmpeg container and wait for it.
+
+    files:  {file name: bytes} written next to the job (the inputs)
+    args:   ffmpeg arguments, using those file names (without "ffmpeg")
+    output: name of the file ffmpeg writes; its bytes are returned
+    """
+    data_dir = data_dir or _data_dir()
+    timeout = _default_timeout() if timeout is None else timeout
+    job_id = uuid.uuid4().hex
+    tmp = os.path.join(data_dir, "tmp", job_id)
+    ready = os.path.join(data_dir, "jobs", job_id)
+    done = os.path.join(data_dir, "done", job_id)
+
+    # 1. Prepare the job in tmp/, where the watcher does not look...
+    os.makedirs(tmp)
+    for name, content in files.items():
+        with open(os.path.join(tmp, name), "wb") as f:
+            f.write(content)
+    with open(os.path.join(tmp, "job.json"), "w") as f:
+        json.dump({"args": args}, f)
+    # 2. ...and publish it in one atomic step, so it is never seen half-written
+    os.makedirs(os.path.dirname(ready), exist_ok=True)
+    os.rename(tmp, ready)
+
+    # 3. Wait until the watcher moves it to done/
+    deadline = time.monotonic() + timeout
+    while not os.path.isdir(done):
+        if time.monotonic() > deadline:
+            _cancel(data_dir, job_id)
+            raise FFmpegTimeout(f"No answer from the FFmpeg container after {timeout:g} s")
+        time.sleep(POLL_SECONDS)
+
+    # 4. Read the result and clean up
+    try:
+        with open(os.path.join(done, "result.json")) as f:
+            result = json.load(f)
+        if result.get("error"):
+            raise FFmpegError(result["error"])
+        if result.get("returncode") != 0:
+            last_line = (result.get("stderr") or "").strip().splitlines()[-1:] or ["unknown error"]
+            raise FFmpegError(f"ffmpeg failed: {last_line[0]}")
+        with open(os.path.join(done, output), "rb") as f:
+            return f.read()
+    except OSError as error:
+        raise FFmpegError(f"ffmpeg produced no output: {error}") from error
+    finally:
+        shutil.rmtree(done, ignore_errors=True)
+
+
+def _cancel(data_dir, job_id):
+    # If the watcher has not taken the job yet, take it back so it never runs.
+    # If it is already running, the watcher's cleanup deletes the result later.
+    cancelled = os.path.join(data_dir, "tmp", job_id + "-cancelled")
+    try:
+        os.rename(os.path.join(data_dir, "jobs", job_id), cancelled)
+    except OSError:
+        return
+    shutil.rmtree(cancelled, ignore_errors=True)
+
+
+# --- the ffmpeg commands --------------------------------------------------
+# -frames:v 1 -update 1: write exactly one image to a normal file name
+# (otherwise the image2 muxer expects a numbered pattern like out%03d.png).
+SINGLE_IMAGE = ["-frames:v", "1", "-update", "1"]
+
+
+def resize_args(input_name, output_name, width, height):
+    # Same scale filter as S1 exercise 4 (bicubic by default), but to an exact size
+    return ["-i", input_name, "-vf", f"scale={width}:{height}", *SINGLE_IMAGE, output_name]
+
+
+def jpeg_args(input_name, output_name, quality, gray=False):
+    # -q:v: JPEG quantizer scale, 2 = best quality ... 31 = smallest file (S1 exercise 8)
+    gray_filter = ["-vf", "format=gray"] if gray else []
+    return ["-i", input_name, *gray_filter, "-q:v", str(quality), *SINGLE_IMAGE, output_name]
+
+
+# --- what the API calls -----------------------------------------------------
+def resize(image, width, height, timeout=None):
+    """Pillow image -> PNG bytes resized by FFmpeg."""
+    files = {"input.png": images.to_png(image)}
+    return run_job(files, resize_args("input.png", "output.png", width, height),
+                   "output.png", timeout)
+
+
+def jpeg_report(image, quality, gray=False, timeout=None):
+    """Compress with FFmpeg's JPEG encoder and measure it, like S1 exercise 8:
+    real file size in bytes and PSNR of the decoded JPEG vs the original."""
+    rgb = images.to_rgb(image)  # transparent pixels -> white, same as the other endpoints
+    data = run_job({"input.png": images.to_png(rgb)},
+                   jpeg_args("input.png", "output.jpg", quality, gray), "output.jpg", timeout)
+
+    mode = "L" if gray else "RGB"
+    original = np.array(rgb.convert(mode))
+    decoded = np.array(Image.open(io.BytesIO(data)).convert(mode))
+    mse, psnr = psnr_value(original, decoded)
+
+    width, height = rgb.size
+    return {
+        "width": width,
+        "height": height,
+        "quality": quality,
+        "gray": gray,
+        "file_size_bytes": len(data),
+        "mse": float(mse),
+        "psnr_db": float(psnr),
+    }

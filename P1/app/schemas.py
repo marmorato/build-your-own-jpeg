@@ -35,3 +35,13 @@ class JPEGResult(BaseModel):
     rle_pairs: int = Field(description="Compressed size: (value, count) RLE pairs over all blocks")
     mse: float = Field(description="Mean squared error vs the original")
     psnr_db: float | None = Field(description="PSNR in dB; null if the image came back identical (infinite PSNR)")
+
+
+class FFmpegJPEGResult(BaseModel):
+    width: int
+    height: int
+    quality: int = Field(description="FFmpeg -q:v used (2 = best, 31 = smallest)")
+    gray: bool = Field(description="True if the image was converted to grayscale first")
+    file_size_bytes: int = Field(description="Size of the .jpg file FFmpeg wrote")
+    mse: float = Field(description="Mean squared error vs the original")
+    psnr_db: float | None = Field(description="PSNR in dB; null if identical (infinite PSNR)")

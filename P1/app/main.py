@@ -13,8 +13,8 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from PIL import Image
 
-from app.schemas import RGB, YUV, ChromaMode, JPEGResult
-from services import images
+from app.schemas import RGB, YUV, ChromaMode, FFmpegJPEGResult, JPEGResult
+from services import ffmpeg, images
 from services.chroma import ChromaSubsampler
 from services.color import ColorTranslator
 from services.mini_jpeg import MiniJPEG
@@ -41,6 +41,22 @@ def read_upload(file: UploadFile) -> Image.Image:
 
 def png_response(image: Image.Image) -> Response:
     return Response(content=images.to_png(image), media_type="image/png")
+
+
+def no_infinity(psnr: float) -> float | None:
+    # JSON has no "infinity": an identical image (PSNR = inf) is sent as null
+    return None if math.isinf(psnr) else psnr
+
+
+def call_ffmpeg(job, *args):
+    # Runs a services.ffmpeg function and turns its errors into HTTP answers:
+    # 504 if the FFmpeg container did not answer in time, 502 if FFmpeg failed.
+    try:
+        return job(*args)
+    except ffmpeg.FFmpegTimeout as error:
+        raise HTTPException(status_code=504, detail=str(error))
+    except ffmpeg.FFmpegError as error:
+        raise HTTPException(status_code=502, detail=str(error))
 
 
 # @app.get("/health") registers the function below as the handler for
@@ -104,7 +120,43 @@ def jpeg_encode(
     image = read_upload(file)
     jpeg = MiniJPEG()
     result = jpeg.evaluate(jpeg.to_grayscale(image), quality)
-    # JSON has no "infinity": an identical image (PSNR = inf) is sent as null
-    if math.isinf(result["psnr_db"]):
-        result["psnr_db"] = None
+    result["psnr_db"] = no_infinity(result["psnr_db"])
     return JPEGResult(**result)
+
+
+# --- FFmpeg endpoints: the work runs in the FFmpeg container ----------------
+
+FFMPEG_ERRORS = {
+    502: {"description": "FFmpeg failed to process the image."},
+    504: {"description": "The FFmpeg container did not answer in time (is it running?)."},
+}
+
+
+@app.post("/ffmpeg/resize", tags=["ffmpeg"], summary="Resize an image with FFmpeg",
+          response_class=Response, responses={**PNG_RESPONSE, **FFMPEG_ERRORS})
+def ffmpeg_resize(
+    file: Annotated[UploadFile, File(description="Image to resize (PNG, JPEG, ...)")],
+    width: Annotated[int, Form(gt=0, le=MAX_SIDE, description="New width in pixels")],
+    height: Annotated[int, Form(gt=0, le=MAX_SIDE, description="New height in pixels")],
+):
+    """Same as /image/resize, but done by FFmpeg's scale filter (bicubic) in
+    the FFmpeg container, like S1 exercise 4. Returns the image as PNG."""
+    image = read_upload(file)
+    png = call_ffmpeg(ffmpeg.resize, image, width, height)
+    return Response(content=png, media_type="image/png")
+
+
+@app.post("/ffmpeg/jpeg", tags=["ffmpeg"], summary="Compress an image with FFmpeg's JPEG encoder",
+          responses=FFMPEG_ERRORS)
+def ffmpeg_jpeg(
+    file: Annotated[UploadFile, File(description="Image to compress")],
+    quality: Annotated[int, Form(ge=2, le=31, description="FFmpeg -q:v: 2 (best quality) to 31 (smallest file)")],
+    gray: Annotated[bool, Form(description="Convert to grayscale first, like the S1 comparison with Mini-JPEG")] = False,
+) -> FFmpegJPEGResult:
+    """Encodes the image as a real JPEG file with FFmpeg (in the FFmpeg
+    container) and returns its size in bytes and the PSNR of the decoded
+    JPEG against the original, to compare with /jpeg/encode (S1 exercise 8)."""
+    image = read_upload(file)
+    result = call_ffmpeg(ffmpeg.jpeg_report, image, quality, gray)
+    result["psnr_db"] = no_infinity(result["psnr_db"])
+    return FFmpegJPEGResult(**result)

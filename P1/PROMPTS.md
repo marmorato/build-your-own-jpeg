@@ -93,3 +93,31 @@ Every prompt used with AI in this practice, per exercise.
 - `/docs`, `POST /image/chroma` with `original.png` -> 200, `image/png` of the same size. Screenshots: [`screenshots/ex4_chroma_444.png`](screenshots/ex4_chroma_444.png) (mode 4:4:4), [`screenshots/ex4_chroma_420.png`](screenshots/ex4_chroma_420.png) (mode 4:2:0).
 - `/docs`, `POST /jpeg/encode` with `original.png`, `quality=50` -> 200, 18,750 blocks, 107,690 RLE pairs (vs 1,200,000 pixels), MSE 12.08, PSNR 37.31 dB. Screenshot: [`screenshots/ex4_jpeg_encode_q50.png`](screenshots/ex4_jpeg_encode_q50.png).
 - Same with `quality=90` -> 178,369 RLE pairs, MSE 0.96, PSNR 48.29 dB: higher quality gives a bigger output (+66% RLE pairs) and +11 dB PSNR. Screenshot: [`screenshots/ex4_jpeg_encode_q90.png`](screenshots/ex4_jpeg_encode_q90.png).
+
+## Exercise 5 - API and FFmpeg containers working together
+
+**Tool:** Claude Code (Claude Opus 5.5)
+
+**Prompt:**
+> ex 5 I've decided to use a shared volume mounted at /data: the API writes a job file into /data/jobs, and a small script in the FFmpeg container watches that folder, runs ffmpeg and writes the result. The API waits for the result (with a timeout so it doesn't wait forever).
+
+**Decisions asked by the AI:**
+- Which endpoints use the FFmpeg container -> **new endpoints** `/ffmpeg/resize` and `/ffmpeg/jpeg`; the ex4 endpoints stay in Python, so both versions can be compared.
+- Watcher language -> **Python** (`python3` added to the FFmpeg image).
+
+**What the AI produced:**
+- Job protocol: each job is a folder that moves `/data/tmp` -> `/data/jobs` -> `/data/running` -> `/data/done` with `os.rename`, which is atomic, so neither container ever sees a half-written job. `job.json` holds the ffmpeg arguments as a list, run without a shell.
+- `ffmpeg/watcher.py`: polls `/data/jobs` every 0.2 s, claims a job, runs `ffmpeg` inside its folder (60 s limit), writes `result.json` and moves the job to `done/`; deletes results nobody collected after 10 min.
+- `ffmpeg/Dockerfile`: adds `python3` and `watcher.py`; the entrypoint is still `ffmpeg`, so exercise 2 (`docker run ffmpeg-p1 -version`) still works.
+- `services/ffmpeg.py`: `run_job` (write job, publish, wait with timeout, read result, clean up; takes the job back if it was never started), the ffmpeg commands, `resize` and `jpeg_report` (file size + PSNR, like S1 exercise 8).
+- Endpoints: `POST /ffmpeg/resize` (PNG) and `POST /ffmpeg/jpeg` (`quality` 2-31 = `-q:v`, optional `gray`; returns size in bytes and PSNR). FFmpeg failure -> 502, no answer in time -> 504.
+- `compose.yaml`: services `api` and `ffmpeg`, named volume `shared` mounted at `/data` in both, `FFMPEG_TIMEOUT=30`.
+- Tests: `conftest.py` runs the real watcher code in a thread on a temp folder with a Pillow-based fake ffmpeg, so the whole queue is tested without Docker; `test_watcher.py`, new `test_ffmpeg.py`, and API tests for 400/422/502/504.
+
+**How it was verified:**
+- `pytest` -> 138 passed, 2 skipped (the two real-ffmpeg tests skip on a host without ffmpeg).
+- `docker compose up --build` -> both images built, network and both containers created; `ffmpeg-1` logs `watching /data/jobs` and `api-1` starts Uvicorn on port 8000. Screenshot: [`screenshots/ex5_compose_up.png`](screenshots/ex5_compose_up.png).
+- In `/docs`, `POST /ffmpeg/resize` and `POST /ffmpeg/jpeg` -> each request appears in the logs as a job in `ffmpeg-1` (`returncode=0 error=None`) followed by `200 OK` in `api-1`. Screenshot: [`screenshots/ex5_logs.png`](screenshots/ex5_logs.png).
+- `docker compose up --build`: `/ffmpeg/resize` 250x300 -> 200 PNG in 0.47 s; `/ffmpeg/jpeg` with `gray=true` on `original.png`: q=2 -> 121,723 B, 50.10 dB; q=10 -> 60,044 B, 37.63 dB; q=31 -> 35,195 B, 31.48 dB (S1 README: 50.50 / 37.68 / 31.45 dB). Watcher log shows each job with `returncode=0`, and `/data/{tmp,jobs,running,done}` are empty afterwards.
+- `docker compose stop ffmpeg` -> the request answers 504 after 30 s and leaves nothing in `/data`; after `docker compose start ffmpeg` -> 200 again.
+- `docker run --rm ffmpeg-p1 -version` still prints `ffmpeg version 6.1.2`.

@@ -124,3 +124,58 @@ class TestJpegEncode:
         files = {"file": ("x.png", b"\x89PNG broken", "image/png")}
         response = client.post("/jpeg/encode", files=files, data={"quality": 50})
         assert response.status_code == 400
+
+
+# ---------------------------------------------- /ffmpeg/* (FFmpeg container)
+# `worker` / `failing_worker` (conftest.py) play the FFmpeg container.
+class TestFFmpegResize:
+    def test_returns_png_with_new_size(self, worker):
+        response = client.post("/ffmpeg/resize", files=upload(random_image(64, 32)),
+                               data={"width": 20, "height": 10})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert Image.open(io.BytesIO(response.content)).size == (20, 10)
+
+    def test_invalid_size_is_422(self):
+        response = client.post("/ffmpeg/resize", files=upload(random_image()),
+                               data={"width": 0, "height": 10})
+        assert response.status_code == 422
+
+    def test_not_an_image_is_400(self):
+        files = {"file": ("notes.txt", b"hello", "text/plain")}
+        response = client.post("/ffmpeg/resize", files=files, data={"width": 5, "height": 5})
+        assert response.status_code == 400
+
+    def test_no_ffmpeg_container_is_504(self, data_dir, monkeypatch):
+        monkeypatch.setenv("FFMPEG_TIMEOUT", "0.3")  # nobody processes the job
+        response = client.post("/ffmpeg/resize", files=upload(random_image()),
+                               data={"width": 5, "height": 5})
+        assert response.status_code == 504
+
+    def test_ffmpeg_failure_is_502(self, failing_worker):
+        response = client.post("/ffmpeg/resize", files=upload(random_image()),
+                               data={"width": 5, "height": 5})
+        assert response.status_code == 502
+        assert "Invalid data found" in response.json()["detail"]
+
+
+class TestFFmpegJpeg:
+    def test_returns_size_and_psnr(self, worker):
+        response = client.post("/ffmpeg/jpeg", files=upload(random_image(24, 16)),
+                               data={"quality": 10})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["width"] == 24 and body["height"] == 16
+        assert body["quality"] == 10 and body["gray"] is False
+        assert body["file_size_bytes"] > 0 and body["psnr_db"] > 0
+
+    def test_gray_option(self, worker):
+        response = client.post("/ffmpeg/jpeg", files=upload(random_image()),
+                               data={"quality": 10, "gray": "true"})
+        assert response.status_code == 200 and response.json()["gray"] is True
+
+    @pytest.mark.parametrize("quality", [1, 32, "best"])
+    def test_invalid_quality_is_422(self, quality):
+        response = client.post("/ffmpeg/jpeg", files=upload(random_image()),
+                               data={"quality": quality})
+        assert response.status_code == 422
