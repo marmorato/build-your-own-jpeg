@@ -5,6 +5,7 @@ import numpy as np
 from PIL import Image
 
 from services.dct import EncoderDecoder
+from services.metrics import psnr_value
 from services.rle import RLE
 from services.zigzag import ZigZag
 
@@ -16,7 +17,11 @@ class MiniJPEG:
         self.rle = RLE()
 
     def load_image(self, image_path):
-        image = Image.open(image_path).convert("RGBA")
+        return self.to_grayscale(Image.open(image_path))
+
+    def to_grayscale(self, image):
+        # Pillow image -> 2D uint8 array. Transparent pixels become white.
+        image = image.convert("RGBA")
 
         background = Image.new("RGBA", image.size, (255, 255, 255, 255))
         image = Image.alpha_composite(background, image)
@@ -70,3 +75,27 @@ class MiniJPEG:
 
         # remove the padding added by encode_image
         return image[:height, :width]
+
+    def evaluate(self, image, quality):
+        # Encode + decode the image and measure the result, like S1 exercise 8:
+        # size = number of (value, count) RLE pairs, quality = PSNR vs the original.
+        encoded = self.encode_image(image, quality)
+        decoded = self.decode_image(encoded, image.shape, quality)
+
+        rle_pairs = 0
+        for block in encoded:
+            rle_pairs += len(block)
+
+        mse, psnr = psnr_value(image, decoded)
+
+        height, width = image.shape
+        return {
+            "width": width,
+            "height": height,
+            "quality": quality,
+            "blocks": len(encoded),
+            "original_values": width * height,
+            "rle_pairs": rle_pairs,
+            "mse": float(mse),
+            "psnr_db": float(psnr),
+        }

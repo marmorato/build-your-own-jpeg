@@ -63,3 +63,33 @@ Every prompt used with AI in this practice, per exercise.
 **How it was verified:**
 - `pytest` from `P1/` -> 61 passed, 2 skipped (the two real-FFmpeg resize tests skip when ffmpeg is not installed on the host). Screenshot: [`screenshots/ex3_pytest.png`](screenshots/ex3_pytest.png).
 - Final folder structure (`tree /f`, without `__pycache__`): [`screenshots/ex3_structure.png`](screenshots/ex3_structure.png).
+
+## Exercise 4 - API endpoints using `services/`
+
+**Tool:** Claude Code (Claude Opus 5.5)
+
+**Prompt:**
+> Now exercise 4. I need to add four endpoints to the API, using the code I already have in services/ (I don't want the logic inside the routes): 1. POST /color/rgb-to-yuv → receives JSON with r, g, b (0-255) and returns JSON with y, u, v. 2. POST /image/resize → I upload an image with the new width and height, and it returns the resized image. 3. POST /image/chroma → I upload an image and choose 4:4:4, 4:2:2 or 4:2:0, and it returns the image with that chroma subsampling applied. 4. POST /jpeg/encode → I upload an image and a quality value, it runs my mini-JPEG and returns the size and the PSNR. Please add a short description to each endpoint so it looks clear in /docs, and validate the inputs (for example r, g, b between 0 and 255). Also update the Dockerfile and requirements.txt so it works inside the container, since now it needs services/ and libraries like numpy and pillow. Tell me how to test each one in /docs.
+
+**Decision asked by the AI:** the API container has no FFmpeg (it lives in the separate container from exercise 2). Options: Python libraries, FFmpeg inside the API image, or calling the FFmpeg container. **I chose Python libraries** (Pillow for resize, numpy for chroma); the FFmpeg container stays for a later exercise.
+
+**What the AI produced:**
+- `app/main.py`: the four routes, which only read the inputs, call `services/` and build the response. `app/schemas.py`: Pydantic models (`RGB` with `r`, `g`, `b` limited to 0-255, `YUV`, `ChromaMode` dropdown, `JPEGResult`).
+- `services/images.py` (new): open uploaded bytes as an image (400 error if it is not one), save as PNG, convert to RGB with transparent pixels as white, bicubic resize.
+- `services/chroma.py` (new): `ChromaSubsampler` converts to YUV with the existing `ColorTranslator`, averages U and V over 1x2 (4:2:2) or 2x2 (4:2:0) pixel groups, and converts back to RGB.
+- `services/mini_jpeg.py`: new `to_grayscale(image)` (taken out of `load_image`) and `evaluate(image, quality)` (encode + decode, returns RLE pairs, MSE and PSNR, like S1 exercise 8).
+- Validation: out-of-range values, a wrong mode or a missing field -> 422; a file that is not an image -> 400; resize limited to 8000 px per side; an infinite PSNR (identical image) is returned as `null`, since JSON has no infinity.
+- `requirements.txt`: numpy, scipy, pillow, PyWavelets added, same versions as the local venv. `Dockerfile`: also copies `services/`.
+
+**What the AI fixed during testing:**
+- Two chroma tests were too strict: with full-range random colours, clipping to 0-255 moves U/V slightly. Replaced with exact tests of the averaging step and a mid-range colour test.
+- The chroma route dropped transparency to the hidden pixel colour (often black); changed to composite on white, like Mini-JPEG.
+
+**How it was verified:**
+- `pytest` -> 109 passed, 2 skipped (new tests for `images`, `chroma`, `MiniJPEG.evaluate` and every endpoint, including invalid inputs).
+- Built and ran the Docker image and called each endpoint with `curl` and `images/original.png`: `/color/rgb-to-yuv` red -> `y=76.245`, `r=300` -> 422; `/image/resize` -> 200x100 PNG; `/image/chroma` 4:2:0 and 4:2:2 -> PNG of the same size; `/jpeg/encode` quality 50 -> 107,690 RLE pairs and PSNR 37.31 dB, the same values as the S1 README (exercise 8).
+- `/docs`, `POST /color/rgb-to-yuv` with `{"r": 255, "g": 0, "b": 0}` -> 200, `y=76.245, u=-37.518, v=156.825`. Screenshots: [`screenshots/ex4_rgb_to_yuv_request.png`](screenshots/ex4_rgb_to_yuv_request.png), [`screenshots/ex4_rgb_to_yuv_response.png`](screenshots/ex4_rgb_to_yuv_response.png).
+- `/docs`, `POST /image/resize` with `original.png`, `width=200`, `height=100` -> 200, `image/png` shown in the response. Screenshots: [`screenshots/ex4_resize_request.png`](screenshots/ex4_resize_request.png), [`screenshots/ex4_resize_response.png`](screenshots/ex4_resize_response.png).
+- `/docs`, `POST /image/chroma` with `original.png` -> 200, `image/png` of the same size. Screenshots: [`screenshots/ex4_chroma_444.png`](screenshots/ex4_chroma_444.png) (mode 4:4:4), [`screenshots/ex4_chroma_420.png`](screenshots/ex4_chroma_420.png) (mode 4:2:0).
+- `/docs`, `POST /jpeg/encode` with `original.png`, `quality=50` -> 200, 18,750 blocks, 107,690 RLE pairs (vs 1,200,000 pixels), MSE 12.08, PSNR 37.31 dB. Screenshot: [`screenshots/ex4_jpeg_encode_q50.png`](screenshots/ex4_jpeg_encode_q50.png).
+- Same with `quality=90` -> 178,369 RLE pairs, MSE 0.96, PSNR 48.29 dB: higher quality gives a bigger output (+66% RLE pairs) and +11 dB PSNR. Screenshot: [`screenshots/ex4_jpeg_encode_q90.png`](screenshots/ex4_jpeg_encode_q90.png).

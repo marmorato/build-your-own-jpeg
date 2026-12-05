@@ -56,3 +56,31 @@ class TestDecodeImage:
         image = np.full((10, 10), 200, dtype=np.uint8)
         out = jpeg.decode_image(jpeg.encode_image(image, 90), image.shape, 90)
         assert np.max(np.abs(out.astype(int) - 200)) <= 2
+
+
+class TestToGrayscale:
+    def test_from_pillow_image(self, jpeg):
+        gray = jpeg.to_grayscale(Image.new("RGB", (12, 4), (255, 255, 255)))
+        assert gray.shape == (4, 12) and np.all(gray == 255)
+
+
+class TestEvaluate:
+    def test_reports_size_and_psnr(self, jpeg):
+        image = np.random.default_rng(11).integers(0, 256, (16, 24)).astype(np.uint8)
+        result = jpeg.evaluate(image, 50)
+        assert result["width"] == 24 and result["height"] == 16
+        assert result["blocks"] == 6
+        assert result["original_values"] == 16 * 24
+        assert 6 <= result["rle_pairs"] <= 16 * 24
+        assert result["psnr_db"] > 0
+
+    def test_lower_quality_is_smaller_and_worse(self, jpeg):
+        image = np.random.default_rng(12).integers(0, 256, (32, 32)).astype(np.uint8)
+        low, high = jpeg.evaluate(image, 10), jpeg.evaluate(image, 90)
+        assert low["rle_pairs"] < high["rle_pairs"]
+        assert low["psnr_db"] < high["psnr_db"]
+
+    def test_identical_result_gives_infinite_psnr(self, jpeg):
+        # flat grey 128 encodes to all zeros and decodes back exactly
+        result = jpeg.evaluate(np.full((8, 8), 128, dtype=np.uint8), 50)
+        assert result["mse"] == 0 and result["psnr_db"] == float("inf")
