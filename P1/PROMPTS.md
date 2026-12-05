@@ -24,3 +24,21 @@ Every prompt used with AI in this practice, per exercise.
 - `docker build` + `docker run`, opened http://localhost:8000/docs served from the container, used "Try it out" on `/health` -> `200 {"status": "ok"}`.
 - After the move to `app/main.py`: rebuilt the image, ran it, `GET /health` -> `200 {"status": "ok"}`, `GET /docs` -> `200`.
 - Screenshot: [`screenshots/ex1.png`](screenshots/ex1.png).
+
+## Exercise 2 - FFmpeg in its own Docker container
+
+**Tool:** Claude Code (Claude Opus 5.5)
+
+**Prompt:**
+> Now exercise 2. I need a separate Docker container whose only job is running FFmpeg. It can use the official image or my own Dockerfile. Can you create an ffmpeg/Dockerfile for it? Please keep it small and add comments explaining each line. The idea is that I can run something like "docker run <image> -version" and it prints the FFmpeg version. Also tell me the commands to build and test it.
+
+**What the AI produced:**
+- `ffmpeg/Dockerfile`: `alpine:3.22` base, `apk add --no-cache ffmpeg`, `WORKDIR /data`, `ENTRYPOINT ["ffmpeg"]` so the container acts as the `ffmpeg` command, and `CMD ["-version"]` as the default arguments.
+- The build/run commands.
+
+**How it was verified:**
+- `docker build -t ffmpeg-p1 ffmpeg` -> built successfully (52.3 MB compressed image).
+- `docker run --rm ffmpeg-p1 -version` -> `ffmpeg version 6.1.2`.
+- `docker run --rm ffmpeg-p1` (no arguments) -> also prints the version, through the default `CMD`.
+- Screenshot: [`screenshots/ex2_ffmpeg_version.png`](screenshots/ex2_ffmpeg_version.png).
+- `docker run --rm ffmpeg-p1 -hide_banner -encoders | findstr /i "jpeg"` -> the JPEG-related encoders are available (`mjpeg`, `jpeg2000`, `jpegls`, `ljpeg`, `libjxl`, ...). Screenshot: [`screenshots/ex2_encoders.png`](screenshots/ex2_encoders.png).
