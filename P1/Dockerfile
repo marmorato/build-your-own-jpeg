@@ -19,7 +19,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # 5. Now copy the application code (changes often, so it goes last).
-#    Only the app/ package goes in; the S1 scripts at the repo root stay out.
+#    app/ has the HTTP routes and services/ the image/JPEG logic they call.
+#    tests/, screenshots/ and the rest are not needed to run the API.
+COPY services/ ./services/
 COPY app/ ./app/
 
 # 6. Document that the app listens on port 8000. This does not publish
