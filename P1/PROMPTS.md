@@ -42,3 +42,24 @@ Every prompt used with AI in this practice, per exercise.
 - `docker run --rm ffmpeg-p1` (no arguments) -> also prints the version, through the default `CMD`.
 - Screenshot: [`screenshots/ex2_ffmpeg_version.png`](screenshots/ex2_ffmpeg_version.png).
 - `docker run --rm ffmpeg-p1 -hide_banner -encoders | findstr /i "jpeg"` -> the JPEG-related encoders are available (`mjpeg`, `jpeg2000`, `jpegls`, `ljpeg`, `libjxl`, ...). Screenshot: [`screenshots/ex2_encoders.png`](screenshots/ex2_encoders.png).
+
+## Exercise 3 - S1 code split into `app/`, `services/` and `tests/`
+
+**Tool:** Claude Code (Claude Opus 5.5)
+
+**Prompt 1 (proposal only):**
+> Now exercise 3. I need to move my S1 code (first_seminar.py and the tests) into a clean structure inside P1: app/ for the API, services/ for my classes, and tests/ for the tests. It shouldn't be one big file copied over, but split into modules that make sense. Before moving anything, can you look at my S1 code and propose a folder structure? Tell me which file each class or function would go into and why. Don't change anything yet, I want to review it first.
+
+**Prompt 2 (my decisions on the proposal):**
+> For 1, I prefer to move the files with git mv instead of copying them, so the code isn't duplicated. I'll create a tag s1-final first so the S1 version stays saved. For 2, OK, leave the plot out, but keep the function that calculates the subbands in services/ and leave only the matplotlib part out. For 3, agreed, the menu stays out.
+
+**What the AI produced:**
+- `services/`: one module per step. `color.py` (`ColorTranslator`, RGB<->YUV), `dct.py` (`EncoderDecoder`, DCT + quantization), `zigzag.py` (`ZigZag`), `rle.py` (`RLE`), `mini_jpeg.py` (`MiniJPEG`, uses the three previous steps), `dwt.py` (`DWT`), `ffmpeg.py` (`resize`, the only code that calls ffmpeg), `metrics.py` (`psnr_value`, moved from the S1 menu).
+- `ColorTranslator` was split because it mixed color conversion, FFmpeg resizing and zigzag; RLE was taken out of `EncoderDecoder`. Class and method names were kept from S1.
+- `DWT.show_subbands` (matplotlib plot) removed; new `DWT.subbands(image)` returns the four bands (LL, LH, HL, HH), and `encode` uses it.
+- `tests/`: the S1 tests split one file per module, plus `test_api.py` for `/health`. `pytest.ini` moved into P1.
+- `first_seminar.py`, the S1 tests and `pytest.ini` were moved with `git mv`; the S1 menu `main.py` stays at the repo root.
+
+**How it was verified:**
+- `pytest` from `P1/` -> 61 passed, 2 skipped (the two real-FFmpeg resize tests skip when ffmpeg is not installed on the host). Screenshot: [`screenshots/ex3_pytest.png`](screenshots/ex3_pytest.png).
+- Final folder structure (`tree /f`, without `__pycache__`): [`screenshots/ex3_structure.png`](screenshots/ex3_structure.png).
