@@ -133,41 +133,41 @@ The application uses two main containers managed by Docker Compose. The API rece
 Both containers share a Docker volume mounted at `/data`. The API writes jobs to the shared volume, and `watcher.py` processes them using FFmpeg. The API then retrieves the results.
 
 
+
 ```mermaid
 flowchart TD
-    Client[Client / Swagger]
+    Client["Client"]
 
     subgraph API["API Container"]
-        FastAPI[FastAPI - app/main.py]
-        Services[Python Services]
+        FastAPI["FastAPI"]
+        Services["Python Services"]
         FastAPI --> Services
-        Services --> FastAPI
     end
 
-    Volume[(Shared Docker Volume /data)]
+    Volume[("Shared Volume /data")]
 
     subgraph FF["FFmpeg Container"]
-        Watcher[watcher.py]
-        Encoder[FFmpeg]
+        Watcher["watcher.py"]
+        Encoder["FFmpeg"]
         Watcher --> Encoder
     end
 
-    subgraph Testing["Tests Container - temporary"]
-        Pytest[pytest / TestClient]
+    subgraph Testing["Tests Container"]
+        Pytest["pytest"]
     end
 
-    Client -->|HTTP request| FastAPI
-    FastAPI -->|HTTP response| Client
+    Client -->|Request| FastAPI
+    FastAPI -->|Response| Client
 
-    Services -->|Write jobs| Volume
-    Volume -->|Read jobs| Watcher
-    Encoder -->|Write results| Volume
-    Volume -->|Read results| Services
+    Services -->|Jobs| Volume
+    Volume -->|Jobs| Watcher
+    Encoder -->|Results| Volume
+    Volume -->|Results| Services
 
-    Pytest -.->|Tests API and services| FastAPI
-    Pytest -->|Uses during integration tests| Volume```
-
+    Pytest -.->|Tests API| FastAPI
+    Pytest -.->|Integration tests| Volume
 ```
+
 
 The project also includes a separate testing container. It runs pytest with coverage and can use the FFmpeg container for integration tests.
 
