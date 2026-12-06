@@ -143,3 +143,13 @@ def jpeg_report(image, quality, gray=False, timeout=None):
         "mse": float(mse),
         "psnr_db": float(psnr),
     }
+
+def jpeg2000_args(input_name, output_name, quality):
+    # JPEG2000 encoder, using the same quality parameter approach.
+    return [
+        "-i", input_name,
+        "-c:v", "jpeg2000",
+        "-q:v", str(quality),
+        *SINGLE_IMAGE,
+        output_name,
+    ]

@@ -75,6 +75,23 @@ This method was favoured as it is simple to implement and neither container need
 
 Whilst using this method, the API must continually scan for the outcome of a job which slightly increases processing time. Should the python program malfunction then the API will not recognise this until 30 seconds later and will return a 504 error. Despite this, for this project we believe that this is a suitable method as it is uncomplicated, and also maintains both a good level of security and separation between the containers. For a genuine service dealing with numerous requests however, we would likely implement a message queue.
 
+
+### 6. POST /battle
+
+This endpoint receives an image and a target file size in bytes. It uses FFmpeg to compress the image with JPEG and JPEG2000, trying different quality settings to find the output closest to the requested size.
+It then compares each reconstructed image with the original using PSNR and SSIM.
+
+Limitations:
+
+- The target file size is approximate, not guaranteed.
+
+- Compression is limited to the quality settings tested by the implementation (2 to 31).
+
+- If the requested size cannot be reached within this range, the endpoint returns the closest result it found.
+
+- File sizes may differ between codecs, so quality comparisons should also take the actual output sizes into account.
+
+For example, when testing a target size of 500,000 bytes, JPEG produced a 464,734-byte file and JPEG2000 produced a 502,289-byte file. Both codecs returned valid PSNR and SSIM values, but neither was guaranteed to match the target exactly.
 ---
 
 The Seminar 1 material that P1 doesn't use is in [`../seminarOldContent/`](../seminarOldContent/).

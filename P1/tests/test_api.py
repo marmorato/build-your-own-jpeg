@@ -179,3 +179,70 @@ class TestFFmpegJpeg:
         response = client.post("/ffmpeg/jpeg", files=upload(random_image()),
                                data={"quality": quality})
         assert response.status_code == 422
+
+
+    # ---------------------------------------------------------------------- /battle
+class TestBattle:
+    def test_returns_comparison(self, monkeypatch):
+        # Mock the comparison to test the API without running FFmpeg.
+        from services import battle
+
+        def fake_battle(image, target_size):
+            return {
+                "target_size_bytes": target_size,
+                "jpeg": {
+                    "file_size_bytes": 48000,
+                    "psnr_db": 35.5,
+                    "ssim": 0.92,
+                },
+                "jpeg2000": {
+                    "file_size_bytes": 49500,
+                    "psnr_db": 37.2,
+                    "ssim": 0.95,
+                },
+            }
+
+        monkeypatch.setattr(battle, "battle", fake_battle)
+
+        response = client.post(
+            "/battle",
+            files=upload(random_image()),
+            data={"target_size": 50000},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["target_size_bytes"] == 50000
+        assert body["jpeg"]["file_size_bytes"] == 48000
+        assert body["jpeg"]["psnr_db"] == 35.5
+        assert body["jpeg2000"]["ssim"] == 0.95
+
+    @pytest.mark.parametrize("target_size", [0, 500, 10000001, "abc"])
+    def test_invalid_target_size_is_422(self, target_size):
+        response = client.post(
+            "/battle",
+            files=upload(random_image()),
+            data={"target_size": target_size},
+        )
+        assert response.status_code == 422
+
+    def test_missing_file_is_422(self):
+        response = client.post("/battle", data={"target_size": 50000})
+        assert response.status_code == 422
+
+    def test_not_an_image_is_400(self):
+        files = {"file": ("notes.txt", b"hello", "text/plain")}
+        response = client.post(
+            "/battle",
+            files=files,
+            data={"target_size": 50000},
+        )
+        assert response.status_code == 400
+
+    def test_image_too_small_is_400(self):
+        response = client.post(
+            "/battle",
+            files=upload(random_image(2, 2)),
+            data={"target_size": 50000},
+        )
+        assert response.status_code == 400

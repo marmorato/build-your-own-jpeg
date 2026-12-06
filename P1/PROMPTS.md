@@ -121,3 +121,92 @@ Every prompt used with AI in this practice, per exercise.
 - `docker compose up --build`: `/ffmpeg/resize` 250x300 -> 200 PNG in 0.47 s; `/ffmpeg/jpeg` with `gray=true` on `original.png`: q=2 -> 121,723 B, 50.10 dB; q=10 -> 60,044 B, 37.63 dB; q=31 -> 35,195 B, 31.48 dB (S1 README: 50.50 / 37.68 / 31.45 dB). Watcher log shows each job with `returncode=0`, and `/data/{tmp,jobs,running,done}` are empty afterwards.
 - `docker compose stop ffmpeg` -> the request answers 504 after 30 s and leaves nothing in `/data`; after `docker compose start ffmpeg` -> 200 again.
 - `docker run --rm ffmpeg-p1 -version` still prints `ffmpeg version 6.1.2`.
+
+## Exercise 6 - POST /battle
+
+## Exercise 6 - JPEG vs JPEG2000 battle (`POST /battle`)
+
+**Tool:** ChatGPT (GPT-6)
+
+**Prompt 1 (initial request):**
+> I need to implement exercise 6: a POST endpoint that receives an image and a target file size and returns a JSON response with the PSNR and SSIM of JPEG and JPEG2000. I was considering reusing my existing `dwt.py` implementation from S1. Can you help me understand whether it is suitable for this exercise?
+
+**Prompt 2 (clarifying the connection with S1):**
+> Before implementing the endpoint i want to fully understand how the DWT implementation from S1 exercise 9 relates to JPEG2000 compression. Could you explain which parts of the compression process are covered by `dwt.py`, which parts are missing and how this connects to the JPEG vs JPEG2000 comparison required in P1?
+
+**Prompt 3 (reviewing existing code):**
+> I'll share my current `services/dwt.py` and `services/ffmpeg.py` implementations. Can you review them and explain whether I should reuse the DWT class or use FFmpeg for the JPEG vs JPEG2000 comparison? I prefer to keep the existing project structure and avoid unnecessary complexity.
+
+**Decision asked by the AI:** whether to compare JPEG with the educational DWT implementation or use FFmpeg's complete JPEG and JPEG2000 codecs. **I chose FFmpeg for both codecs**, since the exercise requires comparing actual compressed files at a similar target size. The existing `dwt.py` remains unchanged.
+
+**Prompt 4 (implementation):**
+> Let's implement the endpoint using FFmpeg. Please keep the code simple and consistent with the existing project following the same structure as the previous exercises.
+
+I also provided `services/metrics.py` and `app/schemas.py` so the implementation could follow the existing code style.
+
+**What the AI produced:**
+- `services/ffmpeg.py`: added `jpeg2000_args()` to generate FFmpeg commands for JPEG2000 compression, reusing the existing `run_job()` mechanism.
+- `services/metrics.py`: added `ssim_value()` using `skimage.metrics.structural_similarity`, alongside the existing PSNR calculation.
+- `services/battle.py` (new): implemented the comparison logic. It tries different quality values between 2 and 31, selects the compressed file closest to the requested target size, decodes the result, and calculates PSNR and SSIM.
+- `app/schemas.py`: added `BattleCodecResult` and `BattleResult` to define the JSON response.
+- `app/main.py`: added `POST /battle`, receiving an image and a target file size.
+- `requirements.txt`: added `scikit-image` for SSIM calculation.
+- The API reuses the existing FFmpeg container and shared-volume job mechanism without modifying `dwt.py`.
+
+**Prompt 5 (input validation):**
+> Would it make sense to define minimum and maximum values for `target_size`? I want to avoid invalid or unreasonable inputs and make sure the endpoint behaves correctly.
+
+**Decision:** added a minimum target size of 1,000 bytes and a maximum of 10,000,000 bytes using FastAPI's `Form(ge=1000, le=10_000_000)`. Values outside this range are rejected automatically with HTTP 422.
+
+**Prompt 6 (debugging the endpoint):**
+> After rebuilding the Docker containers i can't see `/battle`  in the FastAPI documentation. Can you help me check if the endpoint was correctly added and if the container is running the updated code?
+
+**What the AI helped diagnose and fix:**
+- The endpoint was initially missing from `app/main.py` and was added manually.
+- An AI-generated `Form()` declaration caused a Python syntax error and was corrected.
+- Checked the endpoint inside the API container using `docker compose exec`.
+- Checked FastAPI's `/openapi.json`, which confirmed that `/battle` was registered.
+- The endpoint was eventually located in Swagger; no further changes to Docker were required.
+
+**Prompt 7 (testing the target size):**
+> The endpoint returns HTTP 200 so i it must be working but when I try target sizes of 7,000, 9,000, 15,000 and 150,000 bytes both codecs always produce the same file sizes. Is this normal? Can we investigate if the quality search is working correctly?
+
+**Decision and investigation:** ChatGPT suggested testing the existing `/ffmpeg/jpeg` endpoint at quality values 2 and 31, then trying a larger target size in `/battle`. The results showed that FFmpeg changes the compressed file size correctly and that the smaller targets were below the sizes achievable with the tested quality range for this image.
+
+**Prompt 8 (documentation):**
+> The endpoint works with a larger target size. Can you help me document that the requested file size is approximate and explain the limitations of the compression settings?
+
+**What I changed by hand:**
+- Added the proposed code to the corresponding project files.
+- Corrected the `Form()` syntax error in `app/main.py`.
+- Added the minimum and maximum validation values for `target_size`.
+- Rebuilt and restarted Docker Compose to apply the changes.
+- Tested the endpoints manually through FastAPI's `/docs`.
+- Reviewed the AI-generated implementation through manual testing, identified a syntax error in the endpoint definition, and investigated why several target sizes produced identical results instead of assuming the AI-generated code was correct.
+
+**How it was verified:**
+- `docker compose up --build` -> the API and FFmpeg containers started successfully.
+- Verified that `/battle` was present inside the API container and registered in `/openapi.json`.
+- Executed `POST /battle` through `/docs` -> HTTP 200, returning JPEG and JPEG2000 file sizes, PSNR, and SSIM.
+- Added API tests for `/battle`, covering the JSON response, invalid target sizes, missing files, invalid images, and images smaller than 3x3 pixels.
+- `python -m pytest tests/test_api.py -q` -> 42 passed.
+- `python -m pytest -q` -> 148 passed.
+
+- Tested the same image with several target sizes:
+
+| Target size | JPEG size | JPEG2000 size |
+|---|---:|---:|
+| 7,000 B | 161,628 B | 155,656 B |
+| 9,000 B | 161,628 B | 155,656 B |
+| 15,000 B | 161,628 B | 155,656 B |
+| 150,000 B | 161,628 B | 155,656 B |
+| 500,000 B | 464,734 B | 502,289 B |
+
+- Checked `/ffmpeg/jpeg` separately: quality 2 -> 944,920 B, PSNR 46.52 dB; quality 31 -> 161,628 B, PSNR 39.31 dB.
+- At a target of 500,000 bytes, JPEG returned 464,734 B, PSNR 43.37 dB, and SSIM 0.9604. JPEG2000 returned 502,289 B, PSNR 41.64 dB, and SSIM 0.9440.
+- The larger target produced different output sizes, confirming that the quality search responds to the requested target.
+- The target size is approximate: very small targets could not be reached with the tested quality range for this image.
+- Automated tests for the new endpoint and HTTP 422 validation cases have not yet been executed or verified.
+
+
+

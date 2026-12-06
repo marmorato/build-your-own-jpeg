@@ -19,6 +19,9 @@ from services.chroma import ChromaSubsampler
 from services.color import ColorTranslator
 from services.mini_jpeg import MiniJPEG
 
+from app.schemas import BattleResult
+from services import battle
+
 # The application object. Uvicorn (the web server that `fastapi run` starts)
 # looks for this variable to know what to serve. The title shows up in /docs.
 app = FastAPI(title="JPEG as a Service")
@@ -160,3 +163,23 @@ def ffmpeg_jpeg(
     result = call_ffmpeg(ffmpeg.jpeg_report, image, quality, gray)
     result["psnr_db"] = no_infinity(result["psnr_db"])
     return FFmpegJPEGResult(**result)
+
+#EXERCISE 5
+
+@app.post("/battle", tags=["jpeg"], summary="Compare JPEG and JPEG2000")
+def compare_codecs(
+    file: Annotated[UploadFile, File(...)],
+    target_size: Annotated[
+    int, Form(ge=1000, le=10_000_000, description="Target file size in bytes")
+],
+) -> BattleResult:
+    image = read_upload(file)
+
+    if min(image.size) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="Image must be at least 3x3 pixels",
+        )
+
+    result = call_ffmpeg(battle.battle, image, target_size)
+    return BattleResult(**result)

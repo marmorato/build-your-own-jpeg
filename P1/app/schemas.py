@@ -45,3 +45,14 @@ class FFmpegJPEGResult(BaseModel):
     file_size_bytes: int = Field(description="Size of the .jpg file FFmpeg wrote")
     mse: float = Field(description="Mean squared error vs the original")
     psnr_db: float | None = Field(description="PSNR in dB; null if identical (infinite PSNR)")
+
+class BattleCodecResult(BaseModel):
+    file_size_bytes: int
+    psnr_db: float | None
+    ssim: float
+
+
+class BattleResult(BaseModel):
+    target_size_bytes: int
+    jpeg: BattleCodecResult
+    jpeg2000: BattleCodecResult
