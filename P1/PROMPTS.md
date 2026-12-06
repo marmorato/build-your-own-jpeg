@@ -360,3 +360,158 @@ All eight requests succeeded. However, the `/battle` results also showed that th
 
 The final README has not yet been verified on GitHub after committing and pushing the changes.
 
+
+## Exercise 9 - AI infrastructure review
+
+**Tool:** ChatGPT (GPT-6)
+
+**Prompt 1 (initial infrastructure review):**
+
+> Review the Docker infrastructure of our JPEG as a Service project. I will provide the API Dockerfile, testing Dockerfile, FFmpeg Dockerfile, Docker Compose configuration and `.dockerignore`. Identify possible improvements related to image size, security, root permissions, build caching, secrets and service reliability. Do not modify the files yet. I want to understand the suggestions and decide which ones are actually useful for our project.
+
+**What the AI produced:**
+
+ChatGPT reviewed the Docker configuration and identified several possible improvements:
+- Running containers as non-root users.
+- Reducing the testing image size.
+- Adding healthchecks for service readiness.
+- Restricting the exposed API port.
+- Reviewing Docker base images and build caching.
+
+It also identified existing good practices, including lightweight base images and a `.dockerignore`.
+
+**Prompt 2 (testing image size evaluation):**
+
+> The testing image is relatively large, but it includes FFmpeg and all the dependencies needed to run our automated tests. I do not think reducing its size is worth removing components that allow us to test the application properly. Considering that all 151 tests currently pass, would it make sense to reject this optimization and prioritize testing coverage instead?
+
+**Decision:**
+
+I decided to reject this suggestion.
+
+The testing image is used locally and contains dependencies required by the complete test suite. I considered preserving testing functionality more important than reducing disk usage.
+
+**Prompt 3 (understanding non-root execution):**
+
+> I am not very familiar with the difference between running Docker containers as root and non-root. Explain what root permissions mean inside a container, why they may introduce security risks and what changing to a non-root user would imply for our API, FFmpeg worker and tests. Pay particular attention to the shared `/data` volume, because all three containers need to access it.
+
+**What the AI produced:**
+
+ChatGPT explained container user permissions and the security benefits of running processes without root privileges.
+
+It identified the shared Docker volume as a possible source of permission problems.
+
+**Prompt 4 (investigating shared volume permissions):**
+
+> Before deciding whether to implement non-root execution, help me check the current users and permissions of our three Docker containers and the shared `/data` volume. I want to understand whether this improvement is feasible without introducing unnecessary complexity or breaking the communication between the API and FFmpeg.
+
+**How it was investigated:**
+
+We checked the user identity inside each container using `docker compose exec` and `docker compose run`.
+
+All three initially ran as `root`.
+
+We also inspected `/data` and confirmed that the shared volume was owned by `root:root`.
+
+**Prompt 5 (deciding to implement non-root):**
+
+> I initially considered rejecting non-root execution because changing the permissions of the shared volume could affect the application. However, if this can be implemented with simple changes and without breaking existing functionality, I would prefer to improve the security of the project. Help me apply it to the three Dockerfiles, keeping the implementation simple and consistent with the existing architecture. Do not delete the shared volume, and explain how to verify the changes.
+
+**What the AI produced:**
+
+ChatGPT proposed creating a non-root user with UID 10001 in the three Docker images and configuring the required directory permissions.
+
+It also explained how to adjust ownership of the existing shared volume without deleting it.
+
+**What I changed by hand:**
+
+I applied the suggested Dockerfile changes, rebuilt the images and adjusted the shared volume permissions.
+
+I then manually checked the user identity in all three containers.
+
+**How it was verified:**
+
+All three containers returned `uid=10001(appuser)`.
+
+The `/battle` endpoint continued to work with the same JPEG and JPEG2000 metrics.
+
+The automated test suite completed successfully: 151 passed, 0 skipped, 99% coverage.
+
+**Prompt 6 (reviewing API port exposure):**
+
+> The AI suggested restricting the API port to `127.0.0.1`, but I am concerned that this could prevent other people from accessing the running service. Explain the difference between running the project locally on another computer and connecting to an API running on someone else's machine. I want to decide whether restricting the port makes sense for our project.
+
+**Decision:**
+
+I decided to reject this suggestion.
+
+Restricting the API to localhost would reduce network exposure, but it would also prevent other devices from accessing the running API.
+
+We kept the existing `8000:8000` port mapping to preserve the possibility of remote testing and demonstrations.
+
+**Prompt 7 (FFmpeg worker readiness):**
+
+> I would like to investigate the suggestion of adding a healthcheck to the FFmpeg container. At the moment, Docker Compose starts the FFmpeg service before the API, but this does not necessarily mean that the watcher is working correctly. Review our `watcher.py` implementation and suggest a simple way to detect whether it is still running and processing its loop, without changing how jobs are handled.
+
+**What the AI produced:**
+
+After reviewing `watcher.py`, ChatGPT suggested using a heartbeat file to track whether the watcher continues completing its processing loop.
+
+The proposed implementation updates `/tmp/watcher-heartbeat` during each loop iteration and uses a Docker healthcheck to check that the file has been updated recently.
+
+**Prompt 8 (healthcheck integration and verification):**
+
+> Help me add the proposed healthcheck to Docker Compose and update `depends_on` so that the API and tests wait until the FFmpeg service is healthy. Keep the implementation simple and avoid unnecessary dependencies. Then explain how to verify the health status and check that `/battle` and the existing automated tests still work.
+
+**What the AI produced:**
+
+ChatGPT proposed:
+- Adding a heartbeat update to the main watcher loop.
+- Adding an FFmpeg healthcheck to `compose.yaml`.
+- Using `condition: service_healthy` for the API and testing services.
+- Rebuilding the containers and verifying the reported health state.
+
+**What I changed by hand:**
+
+I updated `ffmpeg/watcher.py` and `compose.yaml` using the proposed changes.
+
+I rebuilt and restarted the Docker services and manually executed the verification commands.
+
+**How it was verified:**
+
+Docker Compose displayed the FFmpeg container as `healthy`.
+
+The command below also returned `healthy`:
+
+```bash
+docker inspect --format='{{.State.Health.Status}}' p1-ffmpeg-1
+```
+
+The `/battle` endpoint continued to return the same JPEG and JPEG2000 metrics as before.
+
+The complete automated test suite passed again with 151 passed, 0 skipped and 99% coverage.
+
+We did not perform a controlled failure test of the heartbeat mechanism. Therefore, the verification confirms normal healthy operation, but not every possible failure scenario.
+
+**Prompt 9 (image size comparison and final review):**
+
+> We have completed the non-root and FFmpeg healthcheck improvements. Help me compare the Docker image sizes before and after the changes and prepare an AI_REVIEW.md document. For each suggestion, clearly state whether it was accepted, rejected or already implemented, and explain the reasons. Include only changes and verification results that we actually performed.
+
+**How it was verified:**
+
+Docker image sizes were measured before and after the changes.
+
+| Image | Before | After |
+|---|---:|---:|
+| `p1-api` | 536 MB | 536 MB |
+| `p1-ffmpeg` | 157 MB | 157 MB |
+| `p1-tests` | 952 MB | 953 MB |
+
+The changes had almost no impact on image size.
+
+**Final result:**
+
+The review resulted in two main accepted improvements:
+- Non-root execution in all three containers.
+- A healthcheck for the FFmpeg watcher, integrated with Docker Compose service dependencies.
+
+Other suggestions were rejected or kept unchanged after evaluating their benefits, risks and relevance to the project.

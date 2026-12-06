@@ -17,4 +17,12 @@ COPY ffmpeg/ ./ffmpeg/
 COPY tests/ ./tests/
 COPY pytest.ini .
 
+
+# Allow pytest to write coverage and cache files.
+RUN useradd --uid 10001 --create-home appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /code /data
+
+USER appuser
+
 CMD ["python", "-m", "pytest", "-q"]

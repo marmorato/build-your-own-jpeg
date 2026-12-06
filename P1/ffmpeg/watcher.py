@@ -23,6 +23,7 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 POLL_SECONDS = 0.2        # how often the jobs folder is checked
 JOB_TIMEOUT = 60          # an ffmpeg run longer than this is stopped
 KEEP_DONE_SECONDS = 600   # finished jobs nobody collected are deleted after this
+HEARTBEAT_FILE = "/tmp/watcher-heartbeat"
 
 
 def folders(data_dir):
@@ -84,13 +85,21 @@ def cleanup_done(data_dir=DATA_DIR, max_age=KEEP_DONE_SECONDS):
             shutil.rmtree(path, ignore_errors=True)
 
 
+
 def main():
     for path in folders(DATA_DIR).values():
         os.makedirs(path, exist_ok=True)
+
     print(f"watching {folders(DATA_DIR)['jobs']}", flush=True)
+
+    # Create the heartbeat file when the watcher starts.
+    with open(HEARTBEAT_FILE, "w"):
+        pass
+
     while True:
         process_pending()
         cleanup_done()
+        os.utime(HEARTBEAT_FILE, None)
         time.sleep(POLL_SECONDS)
 
 

@@ -24,6 +24,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY services/ ./services/
 COPY app/ ./app/
 
+
+# Run the API as a non-root user.
+RUN useradd --uid 10001 --create-home appuser \
+    && mkdir -p /data \
+    && chown appuser:appuser /data
+
+USER appuser
+
 # 6. Document that the app listens on port 8000. This does not publish
 #    the port by itself; `docker run -p` does that.
 EXPOSE 8000

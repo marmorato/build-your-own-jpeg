@@ -24,6 +24,15 @@ COPY watcher.py /app/watcher.py
 #    and write outputs.
 WORKDIR /data
 
+# Run FFmpeg and the watcher as a non-root user.
+RUN addgroup -S -g 10001 appgroup \
+    && adduser -S -D -u 10001 -G appgroup appuser \
+    && mkdir -p /data \
+    && chown appuser:appgroup /data
+
+USER appuser
+
+
 # 5. ENTRYPOINT turns the container into the `ffmpeg` command itself:
 #    whatever you write after the image name in `docker run` is passed
 #    to ffmpeg as arguments. Exec form (a JSON list) means no shell in

@@ -6,6 +6,9 @@ A FastAPI app that exposes the Seminar 1 JPEG code, running in Docker as two con
 - **`ffmpeg`**: runs FFmpeg jobs sent by the API.
 
 The AI prompts used for each exercise are logged in [PROMPTS.md](PROMPTS.md).
+## Prerequisites
+
+Docker Desktop must be installed and running. All commands below should be executed from the `P1/` directory unless otherwise stated.
 
 ## Run
 
@@ -167,6 +170,12 @@ flowchart TD
     Pytest -.->|Tests API| FastAPI
     Pytest -.->|Integration tests| Volume
 ```
+
+All three containers run as a non-root user (UID 10001).
+
+The FFmpeg container includes a healthcheck that monitors a heartbeat file updated by `watcher.py`. Docker Compose waits until the FFmpeg service is healthy before starting the API and test services.
+
+Solid arrows represent the normal application workflow, while dashed arrows indicate testing relationships.
 
 
 The project also includes a separate testing container. It runs pytest with coverage and can use the FFmpeg container for integration tests.
