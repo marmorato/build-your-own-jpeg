@@ -280,3 +280,83 @@ The integration test verified that real FFmpeg returned results, but it did not 
 - Final Docker execution and coverage: [`screenshots/ex7_final_coverage.png`](screenshots/ex7_final_coverage.png).
 
 
+## Exercise 8 - README and architecture documentation
+
+**Tool:** ChatGPT (GPT-6)
+
+**Prompt 1 (README review and improvements):**
+
+> Review our existing README.md for the JPEG as a Service project. We have completed the previous exercises, including the `/battle` endpoint and the automated testing setup using Docker. Check whether the documentation is consistent with the current implementation, identify missing or outdated information, and suggest improvements without unnecessarily rewriting sections that are already correct. Pay particular attention to the project structure, Docker instructions, endpoints and testing results.
+
+**What the AI produced:**
+
+ChatGPT reviewed the README and suggested updating the endpoint table, project structure and test instructions. It also proposed adding an architecture diagram and practical `curl` examples for the API endpoints.
+
+**Prompt 2 (API usage examples):**
+
+> Create a complete `API examples` section in Markdown, with executable `curl` commands for all eight endpoints. Assume the commands are executed from the `P1/` directory and the API is available at `http://localhost:8000`. Use the existing test image from the previous seminar, located at `../seminarOldContent/images/original.png`. Make the section ready to copy directly into README.md.
+
+**What the AI produced:**
+
+The AI generated a Markdown section containing `curl` examples for all eight endpoints, including image uploads, resizing parameters, JPEG compression settings and the target file size for `/battle`.
+
+**What I changed by hand:**
+
+The initial examples assumed the image was inside `P1/images/`. I pointed out that it was actually stored in the previous seminar directory and requested updated commands using the correct relative path.
+
+**Prompt 3 (architecture diagram):**
+
+> Create a Mermaid diagram that represents our Docker architecture. The project has an API container running FastAPI and the Python services, an FFmpeg container running `watcher.py` and FFmpeg, and a temporary tests container running pytest. All three containers can access the shared Docker volume mounted at `/data`. Show how the API submits jobs, how FFmpeg processes them, and how the results are returned. The diagram should be suitable for inclusion in the README.
+
+**What the AI produced:**
+
+The AI initially generated a diagram showing the main components and their communication through the shared Docker volume.
+
+**Prompt 4 (architecture review and corrections):**
+
+> Help me review and understand the Mermaid diagram before including it in the README. I think the initial version does not clearly distinguish the three Docker containers from the programs running inside them. Please group FastAPI and the Python services inside the API container, `watcher.py` and FFmpeg inside the FFmpeg container, and pytest inside the temporary tests container. Represent the shared Docker volume as an independent element outside the containers. Also explain where Docker stores this volume and how the containers access it, so I can verify that the diagram is accurate.
+
+**What the AI produced:**
+
+ChatGPT explained the difference between containers and Docker-managed volumes and generated a revised Mermaid diagram with separate groups for the three containers.
+
+**Prompt 5 (clarifying the test integration):**
+
+> In the revised diagram, the arrow from the tests container to the shared volume is labelled `Integration jobs`. I do not think this label clearly explains what happens. Can you explain the relationship between the tests container and the shared volume, and suggest a more understandable label that accurately describes how the FFmpeg integration tests work?
+
+**Decisions and changes:**
+
+After reviewing the explanation, I chose to replace `Integration jobs` with `Uses during integration tests`.
+
+This correction makes clear that the tests use the shared volume when exercising the FFmpeg integration, rather than suggesting that pytest directly manages all compression jobs.
+
+I also requested the separation of the three containers in the diagram because the first AI-generated version did not make their boundaries clear enough.
+
+**Prompt 6 (README verification):**
+
+> Help me verify the `curl` examples in the README against the running application. I have started the API and FFmpeg containers using Docker Compose. Guide me through testing each endpoint, check the actual responses and generated files, and identify any differences between the documented behaviour and the implementation. Do not claim that a test has passed until I provide its result.
+
+**How it was verified:**
+
+The Mermaid diagram was successfully rendered in Mermaid Live Editor after correcting a copying mistake.
+
+I manually executed the eight `curl` commands from the `P1/` directory with the API and FFmpeg containers running.
+
+- `GET /health`: successful status.
+- `POST /color/rgb-to-yuv`: converted RGB (255, 0, 0) to YUV.
+- `POST /image/resize`: generated a 200 x 100 PNG.
+- `POST /image/chroma`: generated a 1000 x 1200 PNG.
+- `POST /jpeg/encode`: returned compression statistics and PSNR.
+- `POST /ffmpeg/resize`: generated a 200 x 100 PNG.
+- `POST /ffmpeg/jpeg`: returned file size, MSE and PSNR.
+- `POST /battle`: returned JPEG and JPEG2000 file sizes, PSNR and SSIM.
+
+For `/battle`, using a target size of 500,000 bytes:
+
+- JPEG: 188,865 bytes, PSNR 48.30 dB, SSIM 0.9972.
+- JPEG2000: 266,596 bytes, PSNR 45.48 dB, SSIM 0.9930.
+
+All eight requests succeeded. However, the `/battle` results also showed that the algorithm does not guarantee a compressed file size close to the requested target.
+
+The final README has not yet been verified on GitHub after committing and pushing the changes.
+

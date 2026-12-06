@@ -28,23 +28,168 @@ Then open **http://localhost:8000/docs**. Stop with `Ctrl+C` and `docker compose
 | `POST /jpeg/encode` | Mini-JPEG: size in RLE pairs + PSNR |
 | `POST /ffmpeg/resize` | Resizes an image in the FFmpeg container |
 | `POST /ffmpeg/jpeg` | FFmpeg JPEG: file size + PSNR |
+| `POST /battle` | Compares JPEG and JPEG2000 at a target file size, returning PSNR and SSIM |
+
+
+## API examples
+
+The following commands assume the API is running at `http://localhost:8000` and are executed from the `P1/` directory.
+
+The examples use the original image from Seminar 1, located at `../seminarOldContent/images/original.png`.
+
+### Health check
+
+```bash
+curl http://localhost:8000/health
+```
+
+### RGB to YUV
+
+```bash
+curl -X POST http://localhost:8000/color/rgb-to-yuv \
+  -H "Content-Type: application/json" \
+  -d '{"r":255,"g":0,"b":0}'
+```
+
+### Resize image
+
+```bash
+curl -X POST http://localhost:8000/image/resize \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "width=200" \
+  -F "height=100" \
+  -o resized.png
+```
+
+### Chroma subsampling
+
+```bash
+curl -X POST http://localhost:8000/image/chroma \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "mode=4:2:0" \
+  -o chroma.png
+```
+
+### Mini-JPEG compression
+
+```bash
+curl -X POST http://localhost:8000/jpeg/encode \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "quality=50"
+```
+
+### FFmpeg resize
+
+```bash
+curl -X POST http://localhost:8000/ffmpeg/resize \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "width=200" \
+  -F "height=100" \
+  -o ffmpeg_resized.png
+```
+
+### FFmpeg JPEG compression
+
+```bash
+curl -X POST http://localhost:8000/ffmpeg/jpeg \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "quality=10" \
+  -F "gray=false"
+```
+
+### JPEG vs JPEG2000 battle
+
+```bash
+curl -X POST http://localhost:8000/battle \
+  -F "file=@../seminarOldContent/images/original.png" \
+  -F "target_size=500000"
+```
+
+The `/battle` endpoint returns JSON containing the actual compressed file size, PSNR, and SSIM for each codec. The requested target size is approximate and may not always be achievable.
 
 ## Structure
 
-```
-app/        routes only (input validation, HTTP responses)
-services/   all the logic: the Seminar 1 code split into modules
-tests/      pytest tests
-ffmpeg/     FFmpeg container: Dockerfile + watcher.py
-compose.yaml, Dockerfile, requirements.txt
+```text
+app/              FastAPI routes, request validation and response schemas
+services/         Image processing, JPEG, JPEG2000 and quality metrics
+tests/            Unit tests, API tests and FFmpeg integration tests
+ffmpeg/           FFmpeg container: Dockerfile and watcher.py
+screenshots/      Evidence of the exercises and test results
+compose.yaml      Docker Compose services: api, ffmpeg and tests
+Dockerfile        Production API image
+Dockerfile.test   Separate image for running automated tests
+requirements.txt  Python dependencies
+pytest.ini        Pytest configuration
+PROMPTS.md        AI prompts, decisions and verification results
 ```
 
+The original Seminar 1 material not used by P1 is kept in [`../seminarOldContent/`](../seminarOldContent/).
+
+
+## Architecture
+
+The application uses two main containers managed by Docker Compose. The API receives HTTP requests and handles input validation, while the FFmpeg container processes compression and image conversion jobs.
+
+Both containers share a Docker volume mounted at `/data`. The API writes jobs to the shared volume, and `watcher.py` processes them using FFmpeg. The API then retrieves the results.
+
+
+```mermaid
+flowchart TD
+    Client[Client / Swagger]
+
+    subgraph API["API Container"]
+        FastAPI[FastAPI - app/main.py]
+        Services[Python Services]
+        FastAPI --> Services
+        Services --> FastAPI
+    end
+
+    Volume[(Shared Docker Volume /data)]
+
+    subgraph FF["FFmpeg Container"]
+        Watcher[watcher.py]
+        Encoder[FFmpeg]
+        Watcher --> Encoder
+    end
+
+    subgraph Testing["Tests Container - temporary"]
+        Pytest[pytest / TestClient]
+    end
+
+    Client -->|HTTP request| FastAPI
+    FastAPI -->|HTTP response| Client
+
+    Services -->|Write jobs| Volume
+    Volume -->|Read jobs| Watcher
+    Encoder -->|Write results| Volume
+    Volume -->|Read results| Services
+
+    Pytest -.->|Tests API and services| FastAPI
+    Pytest -->|Uses during integration tests| Volume```
+
+```
+
+The project also includes a separate testing container. It runs pytest with coverage and can use the FFmpeg container for integration tests.
+
 ## Tests
+Automated tests were implemented throughout the previous exercises using pytest and FastAPI's TestClient.
+
+The recommended way to run the complete test suite is through Docker, which includes the required dependencies, FFmpeg integration tests, and code coverage measurement.
+
+From the `P1/` directory:
+
+```bash
+docker compose run --build --rm tests
+```
+
+For local testing, install the dependencies and pytest:
 
 ```bash
 pip install -r requirements.txt pytest
 python -m pytest
 ```
+
+The final Docker execution completed with 151 passed, 0 skipped, and 99% code coverage.
 
 ## Exercises
 
@@ -78,7 +223,7 @@ Whilst using this method, the API must continually scan for the outcome of a job
 
 ### 6. POST /battle
 
-This endpoint receives an image and a target file size in bytes. It uses FFmpeg to compress the image with JPEG and JPEG2000, trying different quality settings to find the output closest to the requested size.
+This endpoint receives an image and a target file size in bytes. It uses FFmpeg to compress the image with JPEG and JPEG2000, trying different quality settings to find an output close to the requested size.
 It then compares each reconstructed image with the original using PSNR and SSIM.
 
 Limitations:
