@@ -95,3 +95,34 @@ For example, when testing a target size of 500,000 bytes, JPEG produced a 464,73
 ---
 
 The Seminar 1 material that P1 doesn't use is in [`../seminarOldContent/`](../seminarOldContent/).
+
+### 7.Tests
+The API is tested using pytest and FastAPI's TestClient. The tests cover the API endpoints, input validation, error handling, image processing, and FFmpeg job execution.
+
+The project includes a separate `Dockerfile.test` to run the test suite inside Docker without adding testing dependencies to the production API image. This testing image uses Python 3.12 and includes pytest, pytest-cov, and FFmpeg.
+
+To run all tests with coverage from the `P1/` directory:
+
+```bash
+docker compose run --build --rm tests
+```
+
+The test container is temporary and is removed after execution. It uses the shared Docker volume to communicate with the FFmpeg container.
+
+The tests include:
+- Unit tests for image processing and compression functions.
+- API tests using FastAPI's TestClient.
+- Tests using a simulated FFmpeg worker to verify job handling and error responses.
+- Tests that execute FFmpeg directly.
+- An integration test for `/battle` using the real FFmpeg container.
+- Tests checking that the target-size search selects the closest result among the tested compression settings.
+
+**Final results:** 151 passed, 0 skipped, 99% code coverage.
+
+Initially, two tests were skipped because FFmpeg was not installed in the testing container. After adding FFmpeg to `Dockerfile.test`, the full suite could run successfully.
+
+During the review of the AI-generated tests, we also identified that the original `/battle` API test only checked a mocked response. We added tests for the actual target-size selection logic and an integration test using real FFmpeg.
+
+Screenshots:
+- [Initial Docker test results](screenshots/ex7_initial_tests.png)
+- [Final test results and coverage](screenshots/ex7_final_coverage.png)

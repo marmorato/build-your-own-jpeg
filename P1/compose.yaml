@@ -20,6 +20,26 @@ services:
       FFMPEG_TIMEOUT: "30"   # seconds the API waits for a job before answering 504
     depends_on:
       - ffmpeg               # start the worker first
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    volumes:
+      - shared:/data
+    environment:
+      DATA_DIR: /data
+      RUN_FFMPEG_INTEGRATION: "1"
+    depends_on:
+      - ffmpeg
+    command:
+      - python
+      - -m
+      - pytest
+      - -q
+      - --cov=app
+      - --cov=services
+      - --cov-report=term-missing
+
 
   ffmpeg:
     build: ./ffmpeg

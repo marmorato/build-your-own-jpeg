@@ -209,4 +209,74 @@ I also provided `services/metrics.py` and `app/schemas.py` so the implementation
 - Automated tests for the new endpoint and HTTP 422 validation cases have not yet been executed or verified.
 
 
+## Exercise 7 - Automated testing and code coverage
+
+**Tool:** ChatGPT (GPT-6)
+
+**Prompt 1 (reviewing the existing tests):**
+> We already have automated tests using pytest and FastAPI's TestClient. Can you help me review what is already implemented, identify what is missing to have a good testing for every endpoint and that the tests can also run inside Docker? I want to keep the existing project structure and avoid unnecessary changes.
+
+**Decision asked by the AI:** whether to install testing dependencies in the production API image or create a separate testing environment. **I chose a separate `Dockerfile.test`**, so the production API image remains unchanged.
+
+**Prompt 2 (testing with real FFmpeg):**
+> The existing tests pass locally but some tests simulate FFmpeg instead of running the actual program. I would like to add an integration test for `/battle` that uses the real FFmpeg container so we can verify JPEG and JPEG2000 compression and not just the mocked responses. Could you also make the tests reproducible through Docker?
+
+I provided the existing `Dockerfile`, `requirements.txt`, `pytest.ini`, `.dockerignore`, and `tests/conftest.py` as context.
+
+**What the AI produced:**
+- `Dockerfile.test` (new): a separate Python 3.12 testing image with the project dependencies, pytest, pytest-cov, and the test files.
+- `compose.yaml`: added a `tests` service sharing the `/data` volume with the FFmpeg service.
+- `tests/test_battle_integration.py` (new): an integration test using a small generated image and the real FFmpeg container to exercise `POST /battle`.
+- Coverage configuration using `pytest-cov` for the `app` and `services` modules.
+- Instructions for running the complete suite inside Docker.
+
+**Prompt 3 (investigating skipped tests):**
+> The Docker test run completed with 147 passed, 2 skipped, and 99% coverage. Can we check why the two tests were skipped and whether they should also be executed?
+
+**Decision:** I investigated the skipped tests using pytest's `-rs` option. Both were skipped because FFmpeg was not installed directly in the testing container, although the separate FFmpeg service was running.
+
+I decided to install FFmpeg in `Dockerfile.test` so the existing tests that invoke the executable directly could run as well. This does not change the production API or its use of the separate FFmpeg container.
+
+**Prompt 4 (reviewing AI-generated tests):**
+> The full test suite now passes, but I want to make sure the tests are actually useful and not just checking that the code runs. Could you review the existing FFmpeg tests and the AI-generated `/battle` integration test, and identify any weak or incomplete assertions?
+
+I provided `tests/test_ffmpeg.py` and `tests/test_battle_integration.py` for review.
+
+**Issue identified:** the initial AI-generated `/battle` API test used a mock returning predefined results. It verified the HTTP response but did not check whether `compress_to_target()` selected the output closest to the requested file size.
+
+The integration test verified that real FFmpeg returned results, but it did not directly test the target-size selection algorithm.
+
+**Prompt 5 (improving the tests):**
+> I noticed that the original tests don't verify the target-size selection logic. Could you help me add a test with controlled file sizes to check that `compress_to_target()` chooses the closest result for both JPEG and JPEG2000? I would also like to keep the tests simple and consistent with the existing code.
+
+**What the AI produced:**
+- `tests/test_battle.py` (new): two parameterized tests, one for JPEG and one for JPEG2000.
+- The tests simulate different compressed file sizes and verify that the closest result is selected.
+- They also verify the sequence of quality values tested by the binary search.
+
+**What I changed by hand:**
+- Created `Dockerfile.test` and added the `tests` service to `compose.yaml`.
+- Added `tests/test_battle_integration.py` to test `/battle` with real FFmpeg.
+- Installed FFmpeg in the testing image after identifying why two tests were skipped.
+- Added `tests/test_battle.py` to verify the target-size selection logic.
+- Executed the tests locally and inside Docker, reviewed the results, and checked the coverage.
+
+**How it was verified:**
+- Before exercise 7, the existing local suite completed with 148 passed.
+- First Docker execution: 147 passed, 2 skipped, 99% coverage.
+- `pytest -q -rs` identified two skipped tests in `tests/test_ffmpeg.py` because FFmpeg was not installed in the testing container.
+- After installing FFmpeg in `Dockerfile.test`: 149 passed, 0 skipped, 99% coverage.
+- `python -m pytest tests/test_battle.py -v` -> 2 passed.
+- Final command: `docker compose run --build --rm tests` -> 151 passed, 0 skipped, 99% coverage, exceeding the required 70%.
+- The final suite includes a real FFmpeg integration test for `/battle` and tests of the target-size selection algorithm.
+
+**AI test review:**
+- The initial mocked API test was valid for the HTTP layer, but insufficient to verify the compression algorithm.
+- This limitation was identified during review and addressed by adding focused tests and a real integration test.
+- No failing AI-generated test was observed during this review; the issue was incomplete verification rather than a failed assertion.
+
+**Screenshots:**
+- Initial Docker execution: [`screenshots/ex7_initial_tests.png`](screenshots/ex7_initial_tests.png).
+- Final Docker execution and coverage: [`screenshots/ex7_final_coverage.png`](screenshots/ex7_final_coverage.png).
+
 
