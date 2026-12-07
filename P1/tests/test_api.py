@@ -63,6 +63,22 @@ class TestResize:
         response = client.post("/image/resize", files=upload(random_image()), data=size)
         assert response.status_code == 422
 
+
+    def test_oversized_upload_is_413(self):
+        # A file larger than 20 MiB must be rejected before image decoding.
+        oversized_file = b"\x00" * (20 * 1024 * 1024 + 1)
+
+        files = {"file": ("large.png", oversized_file, "image/png")}
+        response = client.post(
+            "/image/resize",
+            files=files,
+            data={"width": 32, "height": 32},
+        )
+
+        assert response.status_code == 413
+        assert "too large" in response.json()["detail"]
+
+
     def test_not_an_image_is_400(self):
         files = {"file": ("notes.txt", b"hello", "text/plain")}
         response = client.post("/image/resize", files=files, data={"width": 5, "height": 5})

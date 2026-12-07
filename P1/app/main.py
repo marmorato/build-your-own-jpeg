@@ -34,12 +34,25 @@ MAX_SIDE = 8000
 PNG_RESPONSE = {200: {"content": {"image/png": {}}, "description": "The processed image, as PNG."}}
 
 
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
+
+
 def read_upload(file: UploadFile) -> Image.Image:
-    # Uploaded bytes -> Pillow image; a file that is not an image gives 400.
+    # Read at most 20 MiB + 1 byte to detect oversized uploads.
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image file is too large (maximum 20 MiB)",
+        )
+
     try:
-        return images.open_image(file.file.read())
+        return images.open_image(data)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
 
 
 def png_response(image: Image.Image) -> Response:
