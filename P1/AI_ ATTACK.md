@@ -83,7 +83,7 @@ Relevant files:
 - `app/main.py`
 - `tests/test_api.py`
 
-**Fix commit:** `COMMIT_HASH`
+**Fix commit:** [Add upload size limit and regression test](https://github.com/usuari/P1/commit/839675184c3783a4a40daae4b4f7577f8bc3085a)
 
 ### Verification
 
