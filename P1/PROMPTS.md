@@ -515,3 +515,33 @@ The review resulted in two main accepted improvements:
 - A healthcheck for the FFmpeg watcher, integrated with Docker Compose service dependencies.
 
 Other suggestions were rejected or kept unchanged after evaluating their benefits, risks and relevance to the project.
+
+
+## Exercise 10 — AI as attacker
+
+### Security attack brainstorming and execution
+
+- **Tool:** ChatGPT
+- **Prompt:** "Help me attack my own local JPEG-as-a-Service API for Exercise 10. Suggest practical requests that could break it, including huge or corrupted images, malicious filenames and concurrent requests. I want to actually run the attacks, inspect their responses and avoid unnecessary risk to my low-memory Mac."
+- **Decisions:** Test only the local API, use controlled requests where possible, distinguish expected HTTP errors from genuine vulnerabilities, and avoid treating HTTP 200 as proof of output correctness.
+- **What AI produced:** Suggested curl commands and image-input experiments covering invalid uploads, path-like filenames, invalid dimensions, small and unusual images, and concurrent requests.
+- **Hand changes:** Executed the requests locally, inspected the HTTP statuses and shared the results for interpretation. The 100-request batch used a maximum concurrency of five (`xargs -P 5`).
+- **Verification:** Invalid images returned HTTP 400, excessive dimensions returned HTTP 422, the path-like filename caused no observed path traversal, and all 100 requests in the repeated FFmpeg test returned HTTP 200. Results are documented in `AI_ATTACKS.md`.
+
+### Implementing and testing an upload-size limit
+
+- **Tool:** ChatGPT
+- **Prompt (paraphrased):** "The assignment specifically mentions upload-size limits, file-type validation, filename sanitisation and FFmpeg timeouts. Which protection are we missing? Help me test an oversized upload, implement a simple fix consistent with our code and verify it."
+- **Decisions:** Add a 20 MiB upload limit in the shared `read_upload()` function instead of implementing separate checks in each endpoint. Reject oversized files with HTTP 413 before image decoding.
+- **What AI produced:** A small change to `app/main.py` using `MAX_UPLOAD_BYTES + 1` bytes to detect oversized uploads, a curl reproduction with a 21 MiB file, and a pytest regression test.
+- **Hand changes:** Applied the size check and test, rebuilt the Docker images, corrected the test placement from `TestBattle` to `TestResize`, and executed the verification commands. Also investigated a transient connection reset by inspecting the container status, health endpoint and logs.
+- **Verification:** The 21 MiB file returned HTTP 400 before the fix and HTTP 413 after the fix. A normal image returned HTTP 200. The new regression test passed individually, and the complete automated test suite passed.
+
+### FFmpeg timeout attack
+
+- **Tool:** ChatGPT
+- **Prompt (paraphrased):** "We have finished the upload-size fix and the tests pass. Should we attack anything else from the assignment? Help me inspect our FFmpeg timeout implementation and test it safely using a real request."
+- **Decisions:** Keep the normal API configuration unchanged and force a timeout only in a temporary test container using `FFMPEG_TIMEOUT=0`.
+- **What AI produced:** Instructions to inspect `services/ffmpeg.py` and a short Python TestClient command exercising `/ffmpeg/resize` under a zero-second timeout.
+- **Hand changes:** Inspected the timeout implementation and executed the suggested test locally.
+- **Verification:** The request returned HTTP 504 with the message `No answer from the FFmpeg container after 0 s`. This verifies the API timeout response, but not termination of an FFmpeg process already running.
