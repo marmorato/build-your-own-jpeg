@@ -16,14 +16,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 
-from app.schemas import RGB, YUV, ChromaMode, FFmpegJPEGResult, JPEGResult
-from services import ffmpeg, images
+from app.schemas import (RGB, YUV, BattleResult, ChromaMode, FFmpegJPEGResult, JobStatus,
+                         JPEGResult, VideoGOP, VideoInfo, VideoTracks)
+from services import battle, codec_wars, ffmpeg, images, jobs, ladder, streaming, transcode
 from services.chroma import ChromaSubsampler
 from services.color import ColorTranslator
 from services.mini_jpeg import MiniJPEG
-
-from app.schemas import BattleResult, JobStatus, VideoGOP, VideoInfo, VideoTracks
-from services import battle, codec_wars, jobs, ladder, streaming, transcode
 
 
 @asynccontextmanager
@@ -49,26 +47,23 @@ MAX_SIDE = 8000
 # Tells /docs that these routes answer with a PNG image, not JSON.
 PNG_RESPONSE = {200: {"content": {"image/png": {}}, "description": "The processed image, as PNG."}}
 
-
-
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
 
 
-def read_upload(file: UploadFile) -> Image.Image:
+def read_limited(file: UploadFile, kind: str) -> bytes:
     # Read at most 20 MiB + 1 byte to detect oversized uploads.
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
-
     if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail="Image file is too large (maximum 20 MiB)",
-        )
+        raise HTTPException(413, f"{kind} file is too large (maximum 20 MiB)")
+    return data
 
+
+def read_upload(file: UploadFile) -> Image.Image:
+    data = read_limited(file, "Image")
     try:
         return images.open_image(data)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
-
 
 
 def png_response(image: Image.Image) -> Response:
@@ -193,7 +188,6 @@ def ffmpeg_jpeg(
     result["psnr_db"] = no_infinity(result["psnr_db"])
     return FFmpegJPEGResult(**result)
 
-#EXERCISE 5
 
 @app.post("/battle", tags=["jpeg"], summary="Compare JPEG and JPEG2000")
 def compare_codecs(
@@ -213,10 +207,21 @@ def compare_codecs(
     result = call_ffmpeg(battle.battle, image, target_size)
     return BattleResult(**result)
 
+
+# Tells /docs that these routes answer with an MP4 file, not JSON.
+MP4_RESPONSES = {
+    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
+    **FFMPEG_ERRORS,
+}
+
+
+def mp4_response(mp4: bytes, filename: str) -> Response:
+    return Response(content=mp4, media_type="video/mp4",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 def call_video_job(file: UploadFile, job, *args):
-    data = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "Video file is too large (maximum 20 MiB)")
+    data = read_limited(file, "Video")
     if not data:
         raise HTTPException(400, "Empty video file")
     try:
@@ -231,44 +236,29 @@ def video_info(file: UploadFile):
     return call_video_job(file, ffmpeg.video_info)
 
 
-@app.post("/video/resize", response_class=Response, responses={
-    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
-    **FFMPEG_ERRORS,
-})
+@app.post("/video/resize", response_class=Response, responses=MP4_RESPONSES)
 def video_resize(
     file: UploadFile,
     width: Annotated[int, Form(gt=0, le=MAX_SIDE)],
     height: Annotated[int, Form(gt=0, le=MAX_SIDE)],
 ):
     """Scale the video to the exact dimensions in pixels and keep optional audio."""
-    mp4 = call_video_job(file, ffmpeg.resize_video, width, height)
-    return Response(content=mp4, media_type="video/mp4",
-                    headers={"Content-Disposition": 'attachment; filename="resized.mp4"'})
+    return mp4_response(call_video_job(file, ffmpeg.resize_video, width, height), "resized.mp4")
 
 
-@app.post("/video/chroma", response_class=Response, responses={
-    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
-    **FFMPEG_ERRORS,
-})
+@app.post("/video/chroma", response_class=Response, responses=MP4_RESPONSES)
 def video_chroma(
     file: UploadFile,
     subsampling: Annotated[Literal["4:4:4", "4:2:2", "4:2:0"], Form()],
 ):
     """Convert chroma subsampling, padding odd dimensions to the next even size."""
-    mp4 = call_video_job(file, ffmpeg.convert_chroma, subsampling)
-    return Response(content=mp4, media_type="video/mp4",
-                    headers={"Content-Disposition": 'attachment; filename="chroma.mp4"'})
+    return mp4_response(call_video_job(file, ffmpeg.convert_chroma, subsampling), "chroma.mp4")
 
 
-@app.post("/video/multitrack", response_class=Response, responses={
-    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
-    **FFMPEG_ERRORS,
-})
+@app.post("/video/multitrack", response_class=Response, responses=MP4_RESPONSES)
 def video_multitrack(file: UploadFile):
     """Return the first 20 seconds with mono AAC, lower-rate stereo MP3 and stereo AC-3."""
-    mp4 = call_video_job(file, ffmpeg.multitrack_video)
-    return Response(content=mp4, media_type="video/mp4",
-                    headers={"Content-Disposition": 'attachment; filename="multitrack.mp4"'})
+    return mp4_response(call_video_job(file, ffmpeg.multitrack_video), "multitrack.mp4")
 
 
 @app.post("/video/tracks", response_model=VideoTracks)
@@ -277,26 +267,16 @@ def video_tracks(file: UploadFile):
     return call_video_job(file, ffmpeg.video_tracks)
 
 
-@app.post("/video/motion-vectors", response_class=Response, responses={
-    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
-    **FFMPEG_ERRORS,
-})
+@app.post("/video/motion-vectors", response_class=Response, responses=MP4_RESPONSES)
 def video_motion_vectors(file: UploadFile):
     """Overlay decoder-exported motion vectors from P and B frames."""
-    mp4 = call_video_job(file, ffmpeg.motion_vectors)
-    return Response(content=mp4, media_type="video/mp4",
-                    headers={"Content-Disposition": 'attachment; filename="motion-vectors.mp4"'})
+    return mp4_response(call_video_job(file, ffmpeg.motion_vectors), "motion-vectors.mp4")
 
 
-@app.post("/video/yuv-histogram", response_class=Response, responses={
-    200: {"content": {"video/mp4": {"schema": {"type": "string", "format": "binary"}}}},
-    **FFMPEG_ERRORS,
-})
+@app.post("/video/yuv-histogram", response_class=Response, responses=MP4_RESPONSES)
 def video_yuv_histogram(file: UploadFile):
     """Show stacked Y, U and V histograms for each video frame."""
-    mp4 = call_video_job(file, ffmpeg.yuv_histogram)
-    return Response(content=mp4, media_type="video/mp4",
-                    headers={"Content-Disposition": 'attachment; filename="yuv-histogram.mp4"'})
+    return mp4_response(call_video_job(file, ffmpeg.yuv_histogram), "yuv-histogram.mp4")
 
 
 @app.post("/video/gop", response_model=VideoGOP)

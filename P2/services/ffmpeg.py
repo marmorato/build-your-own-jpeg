@@ -55,22 +55,32 @@ def run_job(files, args, output, timeout=None, data_dir=None, *, probe=False,
     else:
         job["timeout"] = timeout
     job_id = uuid.uuid4().hex
+    _publish(data_dir, job_id, files, job)
+    done = _wait(data_dir, job_id, timeout, on_poll)
+    try:
+        return _read_result(done, output, probe)
+    finally:
+        shutil.rmtree(done, ignore_errors=True)
+
+
+def _publish(data_dir, job_id, files, job):
+    # Prepare the job in tmp/, where the watcher does not look, and publish it in one
+    # atomic step, so it is never seen half-written
     tmp = os.path.join(data_dir, "tmp", job_id)
     ready = os.path.join(data_dir, "jobs", job_id)
-    done = os.path.join(data_dir, "done", job_id)
-
-    # 1. Prepare the job in tmp/, where the watcher does not look...
     os.makedirs(tmp)
     for name, content in files.items():
         with open(os.path.join(tmp, name), "wb") as f:
             f.write(content)
     with open(os.path.join(tmp, "job.json"), "w") as f:
         json.dump(job, f)
-    # 2. ...and publish it in one atomic step, so it is never seen half-written
     os.makedirs(os.path.dirname(ready), exist_ok=True)
     os.rename(tmp, ready)
 
-    # 3. Wait until the watcher moves it to done/
+
+def _wait(data_dir, job_id, timeout, on_poll):
+    """Wait until the watcher moves the job to done/, and return that folder."""
+    done = os.path.join(data_dir, "done", job_id)
     deadline = time.monotonic() + timeout
     while not os.path.isdir(done):
         if time.monotonic() > deadline:
@@ -79,26 +89,30 @@ def run_job(files, args, output, timeout=None, data_dir=None, *, probe=False,
         if on_poll:
             on_poll()
         time.sleep(POLL_SECONDS)
+    return done
 
-    # 4. Read the result and clean up
+
+def _read_result(done, output, probe):
     try:
         with open(os.path.join(done, "result.json")) as f:
             result = json.load(f)
-        if result.get("error"):
-            raise FFmpegError(result["error"])
-        if result.get("returncode") != 0:
-            if probe:
-                raise InvalidVideo("Cannot read video file")
-            last_line = (result.get("stderr") or "").strip().splitlines()[-1:] or ["unknown error"]
-            raise FFmpegError(f"ffmpeg failed: {last_line[0]}")
+        _check(result, probe)
         if output is None:
             return result["seconds"]
         with open(os.path.join(done, output), "rb") as f:
             return f.read()
     except OSError as error:
         raise FFmpegError(f"ffmpeg produced no output: {error}") from error
-    finally:
-        shutil.rmtree(done, ignore_errors=True)
+
+
+def _check(result, probe):
+    if result.get("error"):
+        raise FFmpegError(result["error"])
+    if result.get("returncode") != 0:
+        if probe:
+            raise InvalidVideo("Cannot read video file")
+        last_line = (result.get("stderr") or "").strip().splitlines()[-1:] or ["unknown error"]
+        raise FFmpegError(f"ffmpeg failed: {last_line[0]}")
 
 
 def _cancel(data_dir, job_id):
@@ -174,24 +188,40 @@ class InvalidVideo(ValueError):
     """The uploaded file cannot be read as video."""
 
 
+def _is_still_image(format_name):
+    # ffprobe opens a PNG or JPEG too: image2 is a picture file, *_pipe a picture read
+    # as a stream. Neither is a video for the video endpoints.
+    return format_name.startswith("image2") or format_name.endswith("_pipe")
+
+
+def _probe(files, args, output, path="input"):
+    """Run ffprobe on the uploaded `path` and return the file it writes."""
+    return run_job(files, ["-v", "error", "-protocol_whitelist", "file", *args,
+                           "-o", output, path], output, probe=True)
+
+
+def _probe_json(files, args, error, path="input"):
+    """ffprobe's JSON report as a dict; FFmpegError(error) if it is not JSON."""
+    # Outside the try: the InvalidVideo of an unreadable file is a ValueError too
+    raw = _probe(files, [*args, "-of", "json"], "probe.json", path)
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise FFmpegError(error) from exc
+
+
 def video_info(data, path="input"):
     """Describe a video: `data`, or a file that is already at `path` if data is None."""
-    args = [
-        "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0",
+    files = {} if data is None else {"input": data}
+    report = _probe_json(files, [
+        "-select_streams", "V:0",
         "-show_entries", "stream=codec_name,profile,width,height,pix_fmt,avg_frame_rate,"
         "bit_rate,duration:format=format_name,duration",
-        "-of", "json", "-o", "probe.json", path,
-    ]
-    files = {} if data is None else {"input": data}
-    raw = run_job(files, args, "probe.json", probe=True)
-    try:
-        report = json.loads(raw)
-    except ValueError as error:
-        raise FFmpegError("Invalid ffprobe JSON") from error
+    ], "Invalid ffprobe JSON", path)
 
     container = report.get("format", {})
     name = container.get("format_name", "")
-    if not report.get("streams") or name.startswith("image2") or name.endswith("_pipe"):
+    if not report.get("streams") or _is_still_image(name):
         raise InvalidVideo("No video stream found")
 
     stream = report["streams"][0]
@@ -213,12 +243,9 @@ def video_info(data, path="input"):
 
 def has_audio(path):
     """True if the file that is already at `path` has an audio stream."""
-    args = ["-v", "error", "-protocol_whitelist", "file", "-select_streams", "a:0",
-            "-show_entries", "stream=index", "-of", "json", "-o", "probe.json", path]
-    try:
-        return bool(json.loads(run_job({}, args, "probe.json", probe=True)).get("streams"))
-    except ValueError as error:
-        raise FFmpegError("Invalid ffprobe JSON") from error
+    report = _probe_json({}, ["-select_streams", "a:0", "-show_entries", "stream=index"],
+                         "Invalid ffprobe JSON", path)
+    return bool(report.get("streams"))
 
 
 def resize_video(data, width, height):
@@ -252,14 +279,8 @@ def convert_chroma(data, subsampling):
 
 
 def _probe_streams(data, entries):
-    probe_args = [
-        "-v", "error", "-protocol_whitelist", "file",
-        "-show_entries", entries,
-        "-of", "json", "-o", "probe.json", "input",
-    ]
-    raw = run_job({"input": data}, probe_args, "probe.json", probe=True)
+    report = _probe_json({"input": data}, ["-show_entries", entries], "Invalid ffprobe report")
     try:
-        report = json.loads(raw)
         streams = report["streams"]
         name = report.get("format", {}).get("format_name", "")
         if not isinstance(streams, list) or any(
@@ -283,7 +304,7 @@ def video_tracks(data):
     streams, name = _probe_streams(
         data, "stream=index,codec_type,codec_name:stream_disposition=attached_pic:format=format_name"
     )
-    if name.startswith("image2") or name.endswith("_pipe") or not _first_video_stream(streams):
+    if _is_still_image(name) or not _first_video_stream(streams):
         raise InvalidVideo("No video stream found")
 
     tracks = [
@@ -304,22 +325,8 @@ def multitrack_video(data):
     streams, _ = _probe_streams(
         data, "stream=index,codec_type,duration,bit_rate:stream_disposition=attached_pic"
     )
-    video = _first_video_stream(streams)
-    audio = next((s for s in streams if s["codec_type"] == "audio"), None)
-    if not video or not audio:
-        raise InvalidVideo("Both video and audio are required")
-    try:
-        duration = Fraction(video["duration"])
-        bitrate = int(audio["bit_rate"])
-    except (KeyError, ValueError, TypeError, ZeroDivisionError) as error:
-        raise InvalidVideo("Video duration and audio bitrate must be known") from error
-    if duration < 20:
-        raise InvalidVideo("Video must be at least 20 seconds long")
-
-    # MPEG-1 Layer III rates at 48 kHz. Leave room for MP3 frame padding.
-    rate = next((k for k in (96, 80, 64, 56, 48, 40, 32) if k * 1010 < bitrate), None)
-    if rate is None:
-        raise InvalidVideo("Audio bitrate too low for a lower-rate stereo MP3")
+    video, audio, bitrate = _multitrack_sources(streams)
+    rate = _mp3_rate(bitrate)
 
     audio_map = f"0:{audio['index']}"
     args = [
@@ -336,14 +343,37 @@ def multitrack_video(data):
     return run_job({"input": data}, args, "multitrack.mp4")
 
 
+def _multitrack_sources(streams):
+    """The video and audio streams to use, and the audio bitrate in b/s."""
+    video = _first_video_stream(streams)
+    audio = next((s for s in streams if s["codec_type"] == "audio"), None)
+    if not video or not audio:
+        raise InvalidVideo("Both video and audio are required")
+    try:
+        duration = Fraction(video["duration"])
+        bitrate = int(audio["bit_rate"])
+    except (KeyError, ValueError, TypeError, ZeroDivisionError) as error:
+        raise InvalidVideo("Video duration and audio bitrate must be known") from error
+    if duration < 20:
+        raise InvalidVideo("Video must be at least 20 seconds long")
+    return video, audio, bitrate
+
+
+def _mp3_rate(bitrate):
+    """The highest MP3 rate below the original audio bitrate, in kb/s."""
+    # MPEG-1 Layer III rates at 48 kHz. Leave room for MP3 frame padding.
+    rate = next((k for k in (96, 80, 64, 56, 48, 40, 32) if k * 1010 < bitrate), None)
+    if rate is None:
+        raise InvalidVideo("Audio bitrate too low for a lower-rate stereo MP3")
+    return rate
+
+
 def motion_vectors(data):
     # codecview silently passes frames through if the decoder exports no vectors.
-    probe_args = [
-        "-v", "error", "-protocol_whitelist", "file", "-flags2", "+export_mvs",
-        "-select_streams", "V:0", "-show_entries", "frame_side_data=side_data_type",
-        "-of", "csv=p=0", "-o", "frames.csv", "input",
-    ]
-    frames = run_job({"input": data}, probe_args, "frames.csv", probe=True)
+    frames = _probe({"input": data}, [
+        "-flags2", "+export_mvs", "-select_streams", "V:0",
+        "-show_entries", "frame_side_data=side_data_type", "-of", "csv=p=0",
+    ], "frames.csv")
     if b"Motion vectors" not in frames:
         raise InvalidVideo("No motion vectors available from the video decoder")
 
@@ -384,14 +414,19 @@ def yuv_histogram(data):
 
 
 def video_gop(data):
-    args = [
-        "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0",
-        "-show_entries", "frame=pict_type,pkt_size:format=format_name",
-        "-of", "json", "-o", "probe.json", "input",
-    ]
-    raw = run_job({"input": data}, args, "probe.json", probe=True)
+    frames = [_gop_frame(index, record) for index, record in enumerate(_gop_records(data))]
+    counts = {"I": 0, "P": 0, "B": 0}
+    for frame in frames:
+        counts[frame["type"]] = counts.get(frame["type"], 0) + 1
+    return {"total_frames": len(frames), "counts": counts, "frames": frames}
+
+
+def _gop_records(data):
+    """The frame records of ffprobe, after checking the shape of the report."""
+    report = _probe_json({"input": data}, [
+        "-select_streams", "V:0", "-show_entries", "frame=pict_type,pkt_size:format=format_name",
+    ], "Invalid ffprobe frame report")
     try:
-        report = json.loads(raw)
         name = report["format"]["format_name"]
         records = report["frames"]
         if not isinstance(name, str) or not isinstance(records, list):
@@ -399,19 +434,16 @@ def video_gop(data):
     except (ValueError, KeyError, TypeError) as error:
         raise FFmpegError("Invalid ffprobe frame report") from error
 
-    if not records or name.startswith("image2") or name.endswith("_pipe"):
+    if not records or _is_still_image(name):
         raise InvalidVideo("No decodable video frames found")
+    return records
 
-    counts = {"I": 0, "P": 0, "B": 0}
-    frames = []
-    for index, record in enumerate(records):
-        if not isinstance(record, dict):
-            raise FFmpegError("Invalid ffprobe frame record")
-        kind = record.get("pict_type")
-        size = record.get("pkt_size")
-        if not isinstance(kind, str) or not kind or not str(size).isdecimal() or int(size) < 1:
-            raise InvalidVideo("Frame type or encoded packet size unavailable")
-        counts[kind] = counts.get(kind, 0) + 1
-        frames.append({"index": index, "type": kind, "size_bytes": int(size)})
 
-    return {"total_frames": len(frames), "counts": counts, "frames": frames}
+def _gop_frame(index, record):
+    if not isinstance(record, dict):
+        raise FFmpegError("Invalid ffprobe frame record")
+    kind = record.get("pict_type")
+    size = record.get("pkt_size")
+    if not isinstance(kind, str) or not kind or not str(size).isdecimal() or int(size) < 1:
+        raise InvalidVideo("Frame type or encoded packet size unavailable")
+    return {"index": index, "type": kind, "size_bytes": int(size)}
